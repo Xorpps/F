@@ -354,9 +354,9 @@ main.Active, main.Draggable = true, true
 local scale = Instance.new("UIScale", main)
 scale.Scale = math.min(1, workspace.CurrentCamera.ViewportSize.Y * 0.8 / 252)
 
-make("TextLabel", main, 6, 6, 128, 26, "AUTO FARM v7")
+make("TextLabel", main, 6, 6, 128, 26, "SC BY FALL")
 local close = make("TextButton", main, 138, 6, 26, 26, "X", Color3.fromRGB(180, 50, 50))
-local allBtn = make("TextButton", main, 6, 38, 158, 32, "Farm Semua: OFF")
+local allBtn = make("TextButton", main, 6, 38, 158, 32, "Auto Farm: OFF")
 local chocoBtn = make("TextButton", main, 6, 74, 158, 32, "Farm Coklat: OFF")
 local camBtn = make("TextButton", main, 6, 110, 158, 26, "Kamera Diam: ON", ON)
 local decorBtn = make("TextButton", main, 6, 140, 158, 26, "Abaikan pohon terdekat")
