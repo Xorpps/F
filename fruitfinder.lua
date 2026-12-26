@@ -1,16 +1,17 @@
--- AUTO FARM v4 | Chop a Tree and Grow an Egg
+-- AUTO FARM v5 | Chop a Tree and Grow an Egg
 repeat task.wait() until game:IsLoaded()
 local player = game:GetService("Players").LocalPlayer
 local env = (getgenv and getgenv()) or _G
 local ID = tostring(os.clock())
 env.TF_ID = ID
 if env.TF_GUI then env.TF_GUI:Destroy() end
+workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
 
 local MIN_TINGGI = 8  -- di bawah ini dianggap tunggul
 local LEBAR = 100     -- setengah lebar area farm
-local JEDA = 0.5      -- detik di tiap pohon sebelum pindah
+local JEDA = 0.1      -- detik di tiap pohon sebelum pindah
 local BARIS = 15      -- pohon dalam rentang jarak ini dianggap satu baris
-local MAKS = 12       -- gagal sebanyak ini = lewati sementara
+local MAKS = 3        -- tidak tumbang sebanyak ini = dianggap hiasan
 
 local farming, useAxe = false, true
 local manualStrength
@@ -19,6 +20,23 @@ local skip, tries = {}, {}
 local cache = {trees = {}, signs = {}, treeTime = -99, signTime = -99}
 local status = function() end
 local function alive() return env.TF_ID == ID end
+
+---------------- HIASAN DAN KAMERA ----------------
+local Http = game:GetService("HttpService")
+local FILE = "autofarm_hiasan.json"
+local decor = {}
+pcall(function() decor = Http:JSONDecode(readfile(FILE)) end)
+local function isDecor(base)
+    for _, d in ipairs(decor) do
+        if (Vector3.new(d[1], base.Y, d[2]) - base).Magnitude < 6 then return true end
+    end
+    return false
+end
+local stillCamera = true
+local function freezeCamera(on)
+    local cam = workspace.CurrentCamera
+    cam.CameraType = (on and stillCamera) and Enum.CameraType.Scriptable or Enum.CameraType.Custom
+end
 
 ---------------- ANGKA ----------------
 local UNIT = {k = 1e3, m = 1e6, b = 1e9, t = 1e12, qa = 1e15, qd = 1e15, qi = 1e18,
@@ -147,7 +165,7 @@ local function pickTree(from)
     local list, first, weak = {}, math.huge, 0
     for _, o in ipairs(cache.trees) do
         local ok, base = standing(o)
-        if ok and (skip[o] or 0) < os.clock() then
+        if ok and (skip[o] or 0) < os.clock() and not isDecor(base) then
             local rel = base - gate
             local along = rel:Dot(dir)
             local side = (Vector3.new(rel.X, 0, rel.Z) - dir * along).Magnitude
@@ -190,6 +208,22 @@ local function equipAxe(char, hum)
     end
     return held
 end
+local function moveTo(char, hum, tree, base)
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+    local front = base + Vector3.new(0, 0, 4)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {char, tree}
+    local hit = workspace:Raycast(front + Vector3.new(0, 8, 0), Vector3.new(0, -30, 0), params)
+    local y = (hit and hit.Position.Y or base.Y) + hum.HipHeight + root.Size.Y / 2
+    local pos = Vector3.new(front.X, y, front.Z)
+    if (root.Position - pos).Magnitude > 2 then
+        char:PivotTo(CFrame.lookAt(pos, Vector3.new(base.X, y, base.Z)))
+    end
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+end
 local function farmLoop(token)
     local function active() return farming and alive() and env.TF_RUN == token end
     while active() do
@@ -200,16 +234,15 @@ local function farmLoop(token)
             if tree and active() then
                 status("Menebang: " .. tree.Name)
                 local base, start = info, os.clock()
-                while active() and char.Parent and standing(tree) and os.clock() - start < JEDA do
-                    local front = base + Vector3.new(0, 3, 4)
-                    char:PivotTo(CFrame.lookAt(front, Vector3.new(base.X, front.Y, base.Z)))
-                    local tool = equipAxe(char, hum)
-                    if tool then tool:Activate() else status("Kapak tidak ditemukan") end
-                    task.wait(0.1)
+                moveTo(char, hum, tree, base)
+                local tool = equipAxe(char, hum)
+                if tool then tool:Activate() else status("Kapak tidak ditemukan") end
+                while active() and standing(tree) and os.clock() - start < JEDA do
+                    task.wait()
                 end
                 if standing(tree) then
                     tries[tree] = (tries[tree] or 0) + 1
-                    if tries[tree] >= MAKS then skip[tree], tries[tree] = os.clock() + 60, 0 end
+                    if tries[tree] >= MAKS then skip[tree], tries[tree] = os.clock() + 600, 0 end
                 else
                     tries[tree] = nil
                 end
@@ -230,7 +263,7 @@ env.TF_GUI = gui
 
 local OFF, ON = Color3.fromRGB(55, 58, 70), Color3.fromRGB(40, 140, 70)
 local main = Instance.new("Frame", gui)
-main.Position, main.Size = UDim2.new(0.5, -90, 0, 40), UDim2.fromOffset(180, 232)
+main.Position, main.Size = UDim2.new(0.5, -90, 0, 40), UDim2.fromOffset(180, 302)
 main.BackgroundColor3 = Color3.fromRGB(20, 22, 30)
 main.Active, main.Draggable = true, true
 Instance.new("UICorner", main)
@@ -250,10 +283,13 @@ local function item(class, text, h)
     return o
 end
 
-item("TextLabel", "AUTO FARM v4", 24)
+item("TextLabel", "AUTO FARM v5", 24)
 local farmBtn = item("TextButton", "Farm Otomatis: OFF", 34)
 local axeBtn = item("TextButton", "Auto Kapak: ON", 30)
 axeBtn.BackgroundColor3 = ON
+local camBtn = item("TextButton", "Kamera Diam: ON", 30)
+camBtn.BackgroundColor3 = ON
+local decorBtn = item("TextButton", "Abaikan pohon terdekat", 30)
 local box = item("TextBox", "", 30)
 box.PlaceholderText, box.ClearTextOnFocus = "Strength, mis. 1.17K", false
 local label = item("TextLabel", "Siap", 44)
@@ -268,10 +304,36 @@ farmBtn.MouseButton1Click:Connect(function()
         skip, tries = {}, {}
         cache.treeTime, cache.signTime = -99, -99
         env.TF_RUN = os.clock()
+        freezeCamera(true)
         task.spawn(farmLoop, env.TF_RUN)
     else
+        freezeCamera(false)
         status("Berhenti")
     end
+end)
+camBtn.MouseButton1Click:Connect(function()
+    stillCamera = not stillCamera
+    camBtn.Text = "Kamera Diam: " .. (stillCamera and "ON" or "OFF")
+    camBtn.BackgroundColor3 = stillCamera and ON or OFF
+    freezeCamera(farming)
+end)
+decorBtn.MouseButton1Click:Connect(function()
+    local char = player.Character
+    if not char then return end
+    local pos = char:GetPivot().Position
+    local best, dist = nil, 20
+    for _, o in ipairs(workspace:GetDescendants()) do
+        if isTree(o) then
+            local ok, base = standing(o)
+            if ok and not isDecor(base) and (base - pos).Magnitude < dist then
+                best, dist = base, (base - pos).Magnitude
+            end
+        end
+    end
+    if not best then return status("Tidak ada pohon di dekatmu") end
+    table.insert(decor, {best.X, best.Z})
+    pcall(function() writefile(FILE, Http:JSONEncode(decor)) end)
+    status("Pohon diabaikan (" .. #decor .. ")")
 end)
 axeBtn.MouseButton1Click:Connect(function()
     useAxe = not useAxe
