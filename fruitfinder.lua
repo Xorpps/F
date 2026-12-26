@@ -1,4 +1,4 @@
--- AUTO FARM v7 | Chop a Tree and Grow an Egg
+-- AUTO FARM v8 | Chop a Tree and Grow an Egg
 repeat task.wait() until game:IsLoaded()
 local player = game:GetService("Players").LocalPlayer
 local env = (getgenv and getgenv()) or _G
@@ -348,15 +348,15 @@ local function make(class, parent, x, y, w, h, text, color)
     return o
 end
 
-local main = make("Frame", gui, 0, 0, 170, 252, nil, Color3.fromRGB(20, 22, 30))
+local main = make("Frame", gui, 0, 0, 170, 312, nil, Color3.fromRGB(20, 22, 30))
 main.Position = UDim2.new(0.5, -85, 0, 40)
 main.Active, main.Draggable = true, true
 local scale = Instance.new("UIScale", main)
-scale.Scale = math.min(1, workspace.CurrentCamera.ViewportSize.Y * 0.8 / 252)
+scale.Scale = math.min(1, workspace.CurrentCamera.ViewportSize.Y * 0.8 / 312)
 
-make("TextLabel", main, 6, 6, 128, 26, "SC BY FALL")
+make("TextLabel", main, 6, 6, 128, 26, "AUTO FARM v8")
 local close = make("TextButton", main, 138, 6, 26, 26, "X", Color3.fromRGB(180, 50, 50))
-local allBtn = make("TextButton", main, 6, 38, 158, 32, "Auto Farm: OFF")
+local allBtn = make("TextButton", main, 6, 38, 158, 32, "Farm Semua: OFF")
 local chocoBtn = make("TextButton", main, 6, 74, 158, 32, "Farm Coklat: OFF")
 local camBtn = make("TextButton", main, 6, 110, 158, 26, "Kamera Diam: ON", ON)
 local decorBtn = make("TextButton", main, 6, 140, 158, 26, "Abaikan pohon terdekat")
@@ -386,8 +386,103 @@ local function setMode(new)
 end
 allBtn.MouseButton1Click:Connect(function() setMode(mode ~= "semua" and "semua" or nil) end)
 chocoBtn.MouseButton1Click:Connect(function() setMode(mode ~= "coklat" and "coklat" or nil) end)
+local noclipBtn = make("TextButton", main, 6, 252, 77, 26, "NoClip: OFF")
+local espBtn = make("TextButton", main, 87, 252, 77, 26, "ESP: OFF")
+local serverBtn = make("TextButton", main, 6, 282, 158, 24, "Server Sepi")
+
+-- NoClip
+local noclip, changed = nil, {}
+local function setNoclip(on)
+    if noclip then noclip:Disconnect() noclip = nil end
+    for part in pairs(changed) do part.CanCollide = true end
+    changed = {}
+    if on then
+        noclip = game:GetService("RunService").Stepped:Connect(function()
+            if not alive() then return setNoclip(false) end
+            for _, o in ipairs(player.Character and player.Character:GetDescendants() or {}) do
+                if o:IsA("BasePart") and o.CanCollide then
+                    changed[o] = true
+                    o.CanCollide = false
+                end
+            end
+        end)
+    end
+    noclipBtn.Text = "NoClip: " .. (on and "ON" or "OFF")
+    noclipBtn.BackgroundColor3 = on and ON or OFF
+end
+
+-- ESP player: siluet putih tembus tembok
+local Players = game:GetService("Players")
+local esp, marks = false, {}
+local function setEsp(on)
+    esp = on
+    espBtn.Text = "ESP: " .. (on and "ON" or "OFF")
+    espBtn.BackgroundColor3 = on and ON or OFF
+    if not on then
+        for _, h in pairs(marks) do h:Destroy() end
+        marks = {}
+    end
+end
+task.spawn(function()
+    while alive() do
+        if esp then
+            for _, other in ipairs(Players:GetPlayers()) do
+                local char = other ~= player and other.Character
+                if char and (not marks[other] or marks[other].Adornee ~= char or not marks[other].Parent) then
+                    if marks[other] then marks[other]:Destroy() end
+                    local h = Instance.new("Highlight")
+                    h.FillColor, h.OutlineColor = Color3.new(1, 1, 1), Color3.new(1, 1, 1)
+                    h.FillTransparency = 0.3
+                    h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                    h.Adornee, h.Parent = char, gui
+                    marks[other] = h
+                end
+            end
+        end
+        task.wait(1)
+    end
+end)
+
+-- pindah ke server paling sepi
+local SCRIPT_URL = "https://raw.githubusercontent.com/Xorpps/F/refs/heads/main/fruitfinder.lua"
+local queued = false
+local function smallServer()
+    status("Mencari server sepi...")
+    local ok, data = pcall(function()
+        return Http:JSONDecode(game:HttpGet("https://games.roblox.com/v1/games/" .. game.PlaceId
+            .. "/servers/Public?sortOrder=Asc&limit=100"))
+    end)
+    if not ok or not data.data then return status("Gagal mengambil daftar server, coba lagi") end
+    local best
+    for _, sv in ipairs(data.data) do
+        if sv.id ~= game.JobId and sv.playing and sv.playing < sv.maxPlayers
+            and (not best or sv.playing < best.playing) then
+            best = sv
+        end
+    end
+    if not best or best.playing >= #Players:GetPlayers() then
+        return status("Tidak ada server yang lebih sepi")
+    end
+    local queue = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)
+    if queue and not queued then
+        queue(('loadstring(game:HttpGet("%s"))()'):format(SCRIPT_URL))
+        queued = true
+    end
+    status("Pindah ke server " .. best.playing .. " pemain")
+    local sent = pcall(function()
+        game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, best.id, player)
+    end)
+    if not sent then status("Gagal pindah server, coba lagi") end
+end
+
+noclipBtn.MouseButton1Click:Connect(function() setNoclip(noclip == nil) end)
+espBtn.MouseButton1Click:Connect(function() setEsp(not esp) end)
+serverBtn.MouseButton1Click:Connect(smallServer)
+
 close.MouseButton1Click:Connect(function()
     setMode(nil)
+    setNoclip(false)
+    setEsp(false)
     env.TF_ID = nil
     gui:Destroy()
 end)
@@ -397,25 +492,4 @@ camBtn.MouseButton1Click:Connect(function()
     camBtn.BackgroundColor3 = stillCamera and ON or OFF
     freezeCamera(farming)
 end)
-decorBtn.MouseButton1Click:Connect(function()
-    local char = player.Character
-    if not char then return end
-    local pos = char:GetPivot().Position
-    local best, dist = nil, 20
-    for _, o in ipairs(workspace:GetDescendants()) do
-        if isTree(o) then
-            local ok, base = standing(o)
-            if ok and not isDecor(base) and (base - pos).Magnitude < dist then
-                best, dist = base, (base - pos).Magnitude
-            end
-        end
-    end
-    if not best then return status("Tidak ada pohon di dekatmu") end
-    table.insert(decor, {best.X, best.Z})
-    pcall(function() writefile(FILE, Http:JSONEncode(decor)) end)
-    status("Pohon diabaikan (" .. #decor .. ")")
-end)
-box.FocusLost:Connect(function()
-    manualStrength = toNumber(box.Text)
-    skip = {}
-end)
+decorBtn.MouseButton1Click:Connect(function
