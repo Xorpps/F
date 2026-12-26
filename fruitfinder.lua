@@ -1,4 +1,4 @@
--- AUTO FARM v5 | Chop a Tree and Grow an Egg
+-- AUTO FARM v6 | Chop a Tree and Grow an Egg
 repeat task.wait() until game:IsLoaded()
 local player = game:GetService("Players").LocalPlayer
 local env = (getgenv and getgenv()) or _G
@@ -9,11 +9,13 @@ workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
 
 local MIN_TINGGI = 8  -- di bawah ini dianggap tunggul
 local LEBAR = 100     -- setengah lebar area farm
-local JEDA = 0.3      -- detik di tiap pohon sebelum pindah
+local JEDA = 0.1      -- detik di tiap pohon sebelum pindah
 local BARIS = 15      -- pohon dalam rentang jarak ini dianggap satu baris
-local MAKS = 3        -- tidak tumbang sebanyak ini = dianggap hiasan
+local MAKS = 5        -- tidak tumbang sebanyak ini = dianggap hiasan
 
 local farming, useAxe = false, true
+local chocoOnly = false
+local chocoLabels = {}
 local manualStrength
 local gate, dir
 local skip, tries = {}, {}
@@ -126,6 +128,28 @@ local function isTree(o)
     return true
 end
 
+-- deteksi mutasi coklat
+local function hasChoco(text)
+    text = tostring(text):lower()
+    return text:find("chocolate") or text:find("coklat") or text:find("cokelat")
+end
+local function isChoco(tree, base)
+    if hasChoco(tree.Name) then return true end
+    for k, v in pairs(tree:GetAttributes()) do
+        if hasChoco(v) or (hasChoco(k) and v == true) then return true end
+    end
+    for _, o in ipairs(tree:GetDescendants()) do
+        if hasChoco(o.Name) or (o:IsA("TextLabel") and hasChoco(o.Text)) then return true end
+        local m = o:GetAttribute("Mutation")
+        if m and hasChoco(m) then return true end
+    end
+    -- label yang berada di luar model pohon
+    for _, pos in ipairs(chocoLabels) do
+        if Vector3.new(pos.X - base.X, 0, pos.Z - base.Z).Magnitude < 8 then return true end
+    end
+    return false
+end
+
 local function refresh()
     local now = os.clock()
     if now - cache.signTime > 15 then
@@ -135,8 +159,13 @@ local function refresh()
     end
     if now - cache.treeTime > 3 then
         local all = {}
+        chocoLabels = {}
         for _, o in ipairs(workspace:GetDescendants()) do
             if isTree(o) then table.insert(all, o) end
+            if o:IsA("TextLabel") and hasChoco(o.Text) and o.Text:lower():find("tree") then
+                local pos = guiPosition(o)
+                if pos then table.insert(chocoLabels, pos) end
+            end
         end
         cache.trees, cache.treeTime = all, now
     end
@@ -165,7 +194,7 @@ local function pickTree(from)
     local list, first, weak = {}, math.huge, 0
     for _, o in ipairs(cache.trees) do
         local ok, base = standing(o)
-        if ok and (skip[o] or 0) < os.clock() and not isDecor(base) then
+        if ok and (skip[o] or 0) < os.clock() and not isDecor(base) and (not chocoOnly or isChoco(o, base)) then
             local rel = base - gate
             local along = rel:Dot(dir)
             local side = (Vector3.new(rel.X, 0, rel.Z) - dir * along).Magnitude
@@ -191,7 +220,8 @@ local function pickTree(from)
         if e.along <= first + BARIS and dist < bestDist then best, bestDist = e, dist end
     end
     if best then return best.tree, best.base end
-    return nil, weak > 0 and ("Sisa " .. weak .. " pohon butuh strength lebih") or "Menunggu pohon tumbuh"
+    return nil, weak > 0 and ("Sisa " .. weak .. " pohon butuh strength lebih")
+        or chocoOnly and "Belum ada pohon coklat" or "Menunggu pohon tumbuh"
 end
 
 ---------------- TEBANG ----------------
@@ -262,54 +292,60 @@ gui.Parent = (gethui and gethui()) or player:WaitForChild("PlayerGui")
 env.TF_GUI = gui
 
 local OFF, ON = Color3.fromRGB(55, 58, 70), Color3.fromRGB(40, 140, 70)
-local main = Instance.new("Frame", gui)
-main.Position, main.Size = UDim2.new(0.5, -90, 0, 40), UDim2.fromOffset(180, 302)
-main.BackgroundColor3 = Color3.fromRGB(20, 22, 30)
-main.Active, main.Draggable = true, true
-Instance.new("UICorner", main)
-local layout = Instance.new("UIListLayout", main)
-layout.Padding, layout.SortOrder = UDim.new(0, 5), Enum.SortOrder.LayoutOrder
-layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-
-local order = 0
-local function item(class, text, h)
-    order += 1
-    local o = Instance.new(class, main)
-    o.LayoutOrder, o.Size = order, UDim2.new(1, -12, 0, h)
-    o.BackgroundColor3, o.BorderSizePixel = OFF, 0
-    o.TextColor3, o.Font, o.TextSize = Color3.new(1, 1, 1), Enum.Font.GothamBold, 12
-    o.Text, o.TextWrapped = text, true
+local function make(class, parent, x, y, w, h, text, color)
+    local o = Instance.new(class, parent)
+    o.Position, o.Size = UDim2.fromOffset(x, y), UDim2.fromOffset(w, h)
+    o.BackgroundColor3, o.BorderSizePixel = color or OFF, 0
+    if text then
+        o.Text, o.TextColor3, o.TextWrapped = text, Color3.new(1, 1, 1), true
+        o.Font, o.TextSize = Enum.Font.GothamBold, 12
+    end
     Instance.new("UICorner", o)
     return o
 end
 
-item("TextLabel", "AUTO FARM v5", 24)
-local farmBtn = item("TextButton", "Farm Otomatis: OFF", 34)
-local axeBtn = item("TextButton", "Auto Kapak: ON", 30)
-axeBtn.BackgroundColor3 = ON
-local camBtn = item("TextButton", "Kamera Diam: ON", 30)
-camBtn.BackgroundColor3 = ON
-local decorBtn = item("TextButton", "Abaikan pohon terdekat", 30)
-local box = item("TextBox", "", 30)
-box.PlaceholderText, box.ClearTextOnFocus = "Strength, mis. 1.17K", false
-local label = item("TextLabel", "Siap", 44)
-local copy = item("TextButton", "Salin data pohon", 30)
+local main = make("Frame", gui, 0, 0, 170, 252, nil, Color3.fromRGB(20, 22, 30))
+main.Position = UDim2.new(0.5, -85, 0, 40)
+main.Active, main.Draggable = true, true
+local scale = Instance.new("UIScale", main)
+scale.Scale = math.min(1, workspace.CurrentCamera.ViewportSize.Y * 0.8 / 252)
+
+make("TextLabel", main, 6, 6, 128, 26, "AUTO FARM v6")
+local close = make("TextButton", main, 138, 6, 26, 26, "X", Color3.fromRGB(180, 50, 50))
+local allBtn = make("TextButton", main, 6, 38, 158, 32, "Farm Semua: OFF")
+local chocoBtn = make("TextButton", main, 6, 74, 158, 32, "Farm Coklat: OFF")
+local camBtn = make("TextButton", main, 6, 110, 158, 26, "Kamera Diam: ON", ON)
+local decorBtn = make("TextButton", main, 6, 140, 158, 26, "Abaikan pohon terdekat")
+local box = make("TextBox", main, 6, 170, 158, 26, "")
+box.PlaceholderText, box.ClearTextOnFocus = "Strength, mis. 10.2Dc", false
+local label = make("TextLabel", main, 6, 200, 158, 46, "Siap")
 status = function(t) label.Text = t end
 
-farmBtn.MouseButton1Click:Connect(function()
-    farming = not farming
-    farmBtn.Text = "Farm Otomatis: " .. (farming and "ON" or "OFF")
-    farmBtn.BackgroundColor3 = farming and ON or OFF
+-- mode: "semua", "coklat", atau nil (berhenti)
+local mode
+local function setMode(new)
+    mode = new
+    farming, chocoOnly = new ~= nil, new == "coklat"
+    env.TF_RUN = os.clock()
+    allBtn.Text = "Farm Semua: " .. (new == "semua" and "ON" or "OFF")
+    allBtn.BackgroundColor3 = new == "semua" and ON or OFF
+    chocoBtn.Text = "Farm Coklat: " .. (new == "coklat" and "ON" or "OFF")
+    chocoBtn.BackgroundColor3 = new == "coklat" and ON or OFF
+    freezeCamera(farming)
     if farming then
         skip, tries = {}, {}
         cache.treeTime, cache.signTime = -99, -99
-        env.TF_RUN = os.clock()
-        freezeCamera(true)
         task.spawn(farmLoop, env.TF_RUN)
     else
-        freezeCamera(false)
         status("Berhenti")
     end
+end
+allBtn.MouseButton1Click:Connect(function() setMode(mode ~= "semua" and "semua" or nil) end)
+chocoBtn.MouseButton1Click:Connect(function() setMode(mode ~= "coklat" and "coklat" or nil) end)
+close.MouseButton1Click:Connect(function()
+    setMode(nil)
+    env.TF_ID = nil
+    gui:Destroy()
 end)
 camBtn.MouseButton1Click:Connect(function()
     stillCamera = not stillCamera
@@ -335,25 +371,7 @@ decorBtn.MouseButton1Click:Connect(function()
     pcall(function() writefile(FILE, Http:JSONEncode(decor)) end)
     status("Pohon diabaikan (" .. #decor .. ")")
 end)
-axeBtn.MouseButton1Click:Connect(function()
-    useAxe = not useAxe
-    axeBtn.Text = "Auto Kapak: " .. (useAxe and "ON" or "OFF")
-    axeBtn.BackgroundColor3 = useAxe and ON or OFF
-end)
 box.FocusLost:Connect(function()
     manualStrength = toNumber(box.Text)
     skip = {}
-end)
-copy.MouseButton1Click:Connect(function()
-    local char = player.Character
-    if not (char and setclipboard) then return status("Tidak bisa menyalin") end
-    local pos, out = char:GetPivot().Position, {}
-    for _, o in ipairs(workspace:GetDescendants()) do
-        if o:IsA("Model") and (o:GetPivot().Position - pos).Magnitude < 25 then
-            table.insert(out, o:GetFullName())
-            for k, v in pairs(o:GetAttributes()) do table.insert(out, "  " .. k .. " = " .. tostring(v)) end
-        end
-    end
-    setclipboard(table.concat(out, "\n"))
-    status("Tersalin: " .. #out .. " baris")
 end)
