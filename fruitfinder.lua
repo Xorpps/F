@@ -1,4 +1,4 @@
--- AUTO FARM v6 | Chop a Tree and Grow an Egg
+-- AUTO FARM v7 | Chop a Tree and Grow an Egg
 repeat task.wait() until game:IsLoaded()
 local player = game:GetService("Players").LocalPlayer
 local env = (getgenv and getgenv()) or _G
@@ -16,6 +16,7 @@ local MAKS = 5        -- tidak tumbang sebanyak ini = dianggap hiasan
 local farming, useAxe = false, true
 local chocoOnly = false
 local chocoLabels = {}
+local sprinkles = {}
 local manualStrength
 local gate, dir
 local skip, tries = {}, {}
@@ -133,6 +134,44 @@ local function hasChoco(text)
     text = tostring(text):lower()
     return text:find("chocolate") or text:find("coklat") or text:find("cokelat")
 end
+-- meses: batang kecil memanjang berwarna merah atau hijau
+local function sprinkleColor(p)
+    local v = p.Size
+    local big = math.max(v.X, v.Y, v.Z)
+    local mid = v.X + v.Y + v.Z - big - math.min(v.X, v.Y, v.Z)
+    if big > 4 or big < mid * 1.8 then return nil end
+    local c = p.Color
+    if c.R > 0.6 and c.G < 0.35 and c.B < 0.35 then return "red" end
+    if c.G > 0.5 and c.R < 0.45 and c.B < 0.55 then return "green" end
+end
+local function hasSprinkles(lo, hi)
+    local n, red, green = 0, false, false
+    for _, e in ipairs(sprinkles) do
+        local q = e.pos
+        if q.X >= lo.X - 2 and q.X <= hi.X + 2 and q.Y >= (lo.Y + hi.Y) / 2 and q.Y <= hi.Y + 3
+            and q.Z >= lo.Z - 2 and q.Z <= hi.Z + 2 then
+            n += 1
+            if e.color == "red" then red = true else green = true end
+        end
+    end
+    return n >= 6 and red and green
+end
+-- daun coklat tua: sebagian besar bagian atas pohon berwarna coklat
+local function brownCanopy(tree, lo, hi)
+    local middle, brown, total = (lo.Y + hi.Y) / 2, 0, 0
+    for _, o in ipairs(tree:GetDescendants()) do
+        if o:IsA("BasePart") and o.Transparency < 0.9 and o.Position.Y > middle then
+            local volume = o.Size.X * o.Size.Y * o.Size.Z
+            local h, sat, val = o.Color:ToHSV()
+            total += volume
+            if h > 0.03 and h < 0.1 and sat > 0.5 and val > 0.2 and val < 0.75 then
+                brown += volume
+            end
+        end
+    end
+    return total > 0 and brown / total > 0.7
+end
+
 local function isChoco(tree, base)
     if hasChoco(tree.Name) then return true end
     for k, v in pairs(tree:GetAttributes()) do
@@ -147,7 +186,8 @@ local function isChoco(tree, base)
     for _, pos in ipairs(chocoLabels) do
         if Vector3.new(pos.X - base.X, 0, pos.Z - base.Z).Magnitude < 8 then return true end
     end
-    return false
+    local lo, hi = bounds(tree)
+    return lo ~= nil and (hasSprinkles(lo, hi) or brownCanopy(tree, lo, hi))
 end
 
 local function refresh()
@@ -159,9 +199,13 @@ local function refresh()
     end
     if now - cache.treeTime > 3 then
         local all = {}
-        chocoLabels = {}
+        chocoLabels, sprinkles = {}, {}
         for _, o in ipairs(workspace:GetDescendants()) do
             if isTree(o) then table.insert(all, o) end
+            if o:IsA("BasePart") and o.Transparency < 0.9 then
+                local color = sprinkleColor(o)
+                if color then table.insert(sprinkles, {pos = o.Position, color = color}) end
+            end
             if o:IsA("TextLabel") and hasChoco(o.Text) and o.Text:lower():find("tree") then
                 local pos = guiPosition(o)
                 if pos then table.insert(chocoLabels, pos) end
@@ -310,7 +354,7 @@ main.Active, main.Draggable = true, true
 local scale = Instance.new("UIScale", main)
 scale.Scale = math.min(1, workspace.CurrentCamera.ViewportSize.Y * 0.8 / 252)
 
-make("TextLabel", main, 6, 6, 128, 26, "AUTO FARM v6")
+make("TextLabel", main, 6, 6, 128, 26, "AUTO FARM v7")
 local close = make("TextButton", main, 138, 6, 26, 26, "X", Color3.fromRGB(180, 50, 50))
 local allBtn = make("TextButton", main, 6, 38, 158, 32, "Farm Semua: OFF")
 local chocoBtn = make("TextButton", main, 6, 74, 158, 32, "Farm Coklat: OFF")
