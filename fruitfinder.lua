@@ -1,229 +1,255 @@
--- Fruit Finder + Server Hop | Chop a Tree and Grow an Egg
--- Simpan dengan nama "fruitfinder.lua" di folder workspace executor.
+-- Tree Finder + Auto Tebang | Chop a Tree and Grow an Egg
+local DB_URL = "" -- isi URL Firebase, contoh: "https://xxxx-default-rtdb.firebaseio.com"
+local SCRIPT_URL = "https://raw.githubusercontent.com/Xorpps/F/refs/heads/main/fruitfinder.lua"
 
 repeat task.wait() until game:IsLoaded()
-
-local env = (getgenv and getgenv()) or _G
-if env.FruitFinderLoaded then return end
-env.FruitFinderLoaded = true
-
 local Players = game:GetService("Players")
-local HttpService = game:GetService("HttpService")
-local TeleportService = game:GetService("TeleportService")
-local StarterGui = game:GetService("StarterGui")
+local Http = game:GetService("HttpService")
+local TP = game:GetService("TeleportService")
 local player = Players.LocalPlayer
+local env = (getgenv and getgenv()) or _G
+local ID = tostring(os.clock())
+env.TF_ID = ID
+local function alive() return env.TF_ID == ID end
+if env.TF_GUI then env.TF_GUI:Destroy() end
 
-local MUTATIONS = {"Giant", "Shiny", "Gold", "Wet", "Toxic", "Frozen", "Electric",
-    "Chocolate", "Volcanic", "Diamond", "Rainbow", "Void", "Dark Matter", "Astral", "Divine"}
--- Tambahkan nama buah lain yang ada di game
-local FRUITS = {"Apple", "Banana", "Pear", "Mango", "Durian", "Chestnut", "Orange",
-    "Coconut", "Cherry", "Peach", "Watermelon", "Pineapple", "Grape", "Lemon"}
+local request = request or http_request or (syn and syn.request)
+local queue = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)
 
-local CFG_FILE = "fruitfinder_config.json"
-local cfg = {selected = {}, running = false, visited = {}}
+local MUTATIONS = {"Giant","Shiny","Bloom","Gold","Wet","Toxic","Frozen","Electric","Chocolate",
+    "Volcanic","Diamond","Rainbow","Void","Dark Matter","Astral","Divine"}
+local FRUITS = {"Apple","Banana","Pear","Mango","Durian","Chestnut","Orange","Coconut","Cherry",
+    "Peach","Watermelon","Melon","Pineapple","Grape","Lemon","Dragonfruit"}
 
-pcall(function()
-    if isfile and isfile(CFG_FILE) then
-        for k, v in pairs(HttpService:JSONDecode(readfile(CFG_FILE))) do cfg[k] = v end
-    end
-end)
+local FILE = "treefinder.json"
+local cfg = {scout = false, visited = {}}
+pcall(function() for k, v in pairs(Http:JSONDecode(readfile(FILE))) do cfg[k] = v end end)
+local function save() pcall(function() writefile(FILE, Http:JSONEncode(cfg)) end) end
 
-local function save()
-    pcall(function() writefile(CFG_FILE, HttpService:JSONEncode(cfg)) end)
+---------------- DETEKSI ----------------
+local function has(text, word)
+    return text:lower():find("%f[%a]" .. word:lower() .. "%f[%A]") ~= nil
 end
-
-local function notify(text)
-    pcall(function()
-        StarterGui:SetCore("SendNotification", {Title = "Fruit Finder", Text = text, Duration = 8})
-    end)
+local function textOf(o)
+    if o:IsA("TextLabel") then return (o.Text:gsub("<[^>]->", "")) end
+    local m = o:GetAttribute("Mutation")
+    return m and (tostring(m) .. " " .. o.Name) or o.Name
 end
-
----------------- SCAN ----------------
-local function hasWord(text, word)
-    return text:find("%f[%a]" .. word:lower() .. "%f[%A]") ~= nil
+local function anyOf(text, list)
+    for _, w in ipairs(list) do if has(text, w) then return true end end
+    return false
 end
-
-local function getText(obj)
-    if obj:IsA("TextLabel") then return obj.Text end
-    if obj:IsA("ProximityPrompt") then return obj.ObjectText .. " " .. obj.ActionText end
-    local mutation = obj:GetAttribute("Mutation")
-    if mutation then return obj.Name .. " " .. tostring(mutation) end
-    return obj.Name
-end
-
-local function match(obj)
-    local text = getText(obj):gsub("<[^>]->", ""):lower()
-    local isFruit = false
-    for _, fruit in ipairs(FRUITS) do
-        if hasWord(text, fruit) then isFruit = true break end
-    end
-    if not isFruit then return nil end
-    for _, m in ipairs(MUTATIONS) do
-        if cfg.selected[m] and hasWord(text, m) then return m, text end
-    end
-end
-
 local function scan()
-    for i, obj in ipairs(workspace:GetDescendants()) do
-        local mutation, text = match(obj)
-        if mutation then return obj, mutation, text end
+    local found, seen = {}, {}
+    for i, o in ipairs(workspace:GetDescendants()) do
+        local t = textOf(o)
+        if #t < 60 and anyOf(t, FRUITS) and anyOf(t, MUTATIONS) and not seen[t] then
+            seen[t] = true
+            table.insert(found, t)
+        end
         if i % 3000 == 0 then task.wait() end
     end
+    return found
 end
 
-local function highlight(obj)
-    local target = obj:FindFirstAncestorWhichIsA("Model") or obj:FindFirstAncestorWhichIsA("BasePart") or obj
-    local h = Instance.new("Highlight")
-    h.FillColor = Color3.fromRGB(255, 220, 0)
-    h.Adornee = target
-    h.Parent = target
-end
-
----------------- SERVER HOP ----------------
-local function queueSelf()
-    local q = queue_on_teleport or (syn and syn.queue_on_teleport) or queueonteleport
-    if q then
-        q('loadstring(game:HttpGet("https://raw.githubusercontent.com/Xorpps/F/refs/heads/main/fruitfinder.lua"))()')
-    else
-        notify("Executor tidak mendukung queue_on_teleport. Pakai autoexec.")
+---------------- DATABASE ----------------
+local function db(method, path, body)
+    if DB_URL == "" or not request then return end
+    local ok, res = pcall(request, {Url = DB_URL .. path .. ".json", Method = method,
+        Headers = {["Content-Type"] = "application/json"}, Body = body and Http:JSONEncode(body)})
+    if ok and res.StatusCode == 200 then
+        local good, data = pcall(function() return Http:JSONDecode(res.Body) end)
+        return good and data or nil
     end
 end
-
-local function findServer()
-    local cursor = ""
-    for _ = 1, 3 do
-        local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Desc&limit=100&cursor=%s")
-            :format(game.PlaceId, cursor)
-        local ok, data = pcall(function() return HttpService:JSONDecode(game:HttpGet(url)) end)
-        if not ok or not data.data then return nil end
-        for _, s in ipairs(data.data) do
-            if s.id ~= game.JobId and s.playing < s.maxPlayers and not cfg.visited[s.id] then
-                return s.id
+local items = {}
+local function refresh()
+    local mine, now = scan(), os.time()
+    local job = game.JobId
+    if #mine > 0 then db("PUT", "/trees/" .. job, {t = now, place = game.PlaceId, list = mine})
+    else db("DELETE", "/trees/" .. job) end
+    local data = db("GET", "/trees") or {}
+    data[job] = #mine > 0 and {t = now, place = game.PlaceId, list = mine} or nil
+    items = {}
+    for id, s in pairs(data) do
+        if type(s) == "table" and s.place == game.PlaceId and now - (tonumber(s.t) or 0) < 180 then
+            for _, name in pairs(s.list or {}) do
+                table.insert(items, {name = tostring(name), job = id, t = s.t})
             end
         end
-        cursor = data.nextPageCursor
-        if not cursor then break end
     end
-    cfg.visited = {} -- semua sudah dicek, ulangi dari awal
+    table.sort(items, function(a, b) return a.t > b.t end)
 end
 
+---------------- SERVER ----------------
 local queued = false
+local function join(job)
+    if job == game.JobId then return end
+    if queue and not queued then
+        queue(('loadstring(game:HttpGet("%s"))()'):format(SCRIPT_URL))
+        queued = true
+    end
+    pcall(function() TP:TeleportToPlaceInstance(game.PlaceId, job, player) end)
+end
 local function hop()
     cfg.visited[game.JobId] = true
-    local id = findServer()
-    if not id or not cfg.running then return end
-    cfg.visited[id] = true
-    save()
-    if not queued then queueSelf() queued = true end
-    pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, id, player) end)
-end
-
----------------- LOOP ----------------
-local busy = false
-local function run()
-    if busy then return end
-    busy = true
-    while cfg.running do
-        local obj, mutation, text
-        for _ = 1, 4 do -- beri waktu map memuat
-            task.wait(2)
-            if not cfg.running then break end
-            obj, mutation, text = scan()
-            if obj then break end
-        end
-        if obj then
-            cfg.running = false
+    local ok, data = pcall(function()
+        return Http:JSONDecode(game:HttpGet("https://games.roblox.com/v1/games/" .. game.PlaceId ..
+            "/servers/Public?sortOrder=Desc&limit=100"))
+    end)
+    if not ok or not data.data then return end
+    for _, s in ipairs(data.data) do
+        if s.playing < s.maxPlayers and not cfg.visited[s.id] then
+            cfg.visited[s.id] = true
             save()
-            highlight(obj)
-            notify("DITEMUKAN " .. mutation .. ": " .. text)
-            print("[FruitFinder]", text, obj:GetFullName())
-        elseif cfg.running then
-            notify("Tidak ada, pindah server...")
-            hop()
-            task.wait(12) -- kalau teleport gagal, loop mencoba lagi
+            return join(s.id)
         end
     end
-    busy = false
+    cfg.visited = {}
+end
+
+---------------- AUTO TEBANG ----------------
+local chopping = false
+local function visible(m)
+    if not m.Parent then return false end
+    for _, p in ipairs(m:GetDescendants()) do
+        if p:IsA("BasePart") and p.Transparency < 1 then return true end
+    end
+    return false
+end
+local function trees()
+    local list = {}
+    for _, o in ipairs(workspace:GetDescendants()) do
+        if o:IsA("Model") and o.Name:lower():find("tree") and visible(o) then
+            local nested = o:FindFirstAncestorWhichIsA("Model")
+            if not (nested and nested.Name:lower():find("tree$")) then table.insert(list, o) end
+        end
+    end
+    return list
+end
+local function chop()
+    while chopping and alive() do
+        local list = trees()
+        if #list == 0 then print("[TreeFinder] pohon tidak ditemukan") end
+        for _, tree in ipairs(list) do
+            local start = os.clock()
+            while chopping and alive() and visible(tree) and os.clock() - start < 30 do
+                local char = player.Character
+                local hum = char and char:FindFirstChildOfClass("Humanoid")
+                if hum and hum.Health > 0 then
+                    local pos = tree:GetPivot().Position
+                    local front = pos + Vector3.new(0, 3, 5)
+                    char:PivotTo(CFrame.lookAt(front, Vector3.new(pos.X, front.Y, pos.Z)))
+                    local tool = char:FindFirstChildOfClass("Tool")
+                        or player.Backpack:FindFirstChildOfClass("Tool")
+                    if tool then hum:EquipTool(tool) tool:Activate() end
+                    for _, p in ipairs(tree:GetDescendants()) do
+                        if p:IsA("ProximityPrompt") and fireproximityprompt then fireproximityprompt(p) end
+                    end
+                end
+                task.wait(0.25)
+            end
+            if not chopping then break end
+        end
+        task.wait(1)
+    end
 end
 
 ---------------- GUI ----------------
 local gui = Instance.new("ScreenGui")
-gui.Name = "FruitFinder"
 gui.ResetOnSpawn = false
 gui.Parent = (gethui and gethui()) or player:WaitForChild("PlayerGui")
+env.TF_GUI = gui
+local DARK, CARD, BLUE = Color3.fromRGB(18,20,28), Color3.fromRGB(32,35,46), Color3.fromRGB(50,170,210)
 
-local frame = Instance.new("Frame", gui)
-frame.Size = UDim2.fromOffset(220, 300)
-frame.Position = UDim2.new(0, 10, 0.5, -150)
-frame.BackgroundColor3 = Color3.fromRGB(30, 30, 35)
-frame.Active = true
-frame.Draggable = true
-
-local function button(parent, text, size, pos)
-    local b = Instance.new("TextButton", parent)
-    b.Text, b.Size = text, size
-    if pos then b.Position = pos end
-    b.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
-    b.TextColor3 = Color3.new(1, 1, 1)
-    b.Font, b.TextSize = Enum.Font.GothamBold, 13
-    return b
+local function new(class, parent, x, y, w, h, text, color)
+    local o = Instance.new(class, parent)
+    o.Position, o.Size = UDim2.fromOffset(x, y), UDim2.fromOffset(w, h)
+    o.BackgroundColor3, o.BorderSizePixel = color or CARD, 0
+    if text then
+        o.Text, o.TextColor3 = text, Color3.new(1, 1, 1)
+        o.Font, o.TextSize = Enum.Font.GothamBold, 12
+    end
+    Instance.new("UICorner", o)
+    return o
 end
 
-local list = Instance.new("ScrollingFrame", frame)
-list.Size = UDim2.new(1, -10, 1, -80)
-list.Position = UDim2.fromOffset(5, 5)
-list.CanvasSize = UDim2.fromOffset(0, #MUTATIONS * 28)
-list.BackgroundTransparency = 1
-Instance.new("UIListLayout", list).Padding = UDim.new(0, 3)
+local open = new("TextButton", gui, 10, 80, 44, 30, "TF", BLUE)
+local main = new("Frame", gui, 70, 30, 420, 300, nil, DARK)
+main.Active, main.Draggable = true, true
+open.MouseButton1Click:Connect(function() main.Visible = not main.Visible end)
+local title = new("TextLabel", main, 10, 6, 220, 26, "Tree Finder", DARK)
+title.TextXAlignment = Enum.TextXAlignment.Left
+local scoutBtn = new("TextButton", main, 230, 6, 90, 26, "")
+local chopBtn = new("TextButton", main, 324, 6, 90, 26, "Tebang: OFF")
+local search = new("TextBox", main, 8, 38, 404, 26, "")
+search.PlaceholderText, search.ClearTextOnFocus = "Cari buah / mutasi / server", false
 
-for _, m in ipairs(MUTATIONS) do
-    local b = button(list, m, UDim2.new(1, -10, 0, 25))
-    local function paint()
-        b.BackgroundColor3 = cfg.selected[m] and Color3.fromRGB(40, 140, 70) or Color3.fromRGB(60, 60, 70)
-    end
-    paint()
-    b.MouseButton1Click:Connect(function()
-        cfg.selected[m] = not cfg.selected[m] or nil
-        paint()
-        save()
-    end)
+local function scroller(y, h)
+    local s = new("ScrollingFrame", main, 8, y, 404, h, nil, DARK)
+    s.CanvasSize, s.ScrollBarThickness = UDim2.new(), 4
+    return s, Instance.new("UIListLayout", s)
 end
+local chips, chipLayout = scroller(68, 30)
+chipLayout.FillDirection = Enum.FillDirection.Horizontal
+chipLayout.Padding = UDim.new(0, 4)
+chips.AutomaticCanvasSize, chips.ScrollingDirection = Enum.AutomaticSize.X, Enum.ScrollingDirection.X
+local list, layout = scroller(102, 190)
+layout.Padding = UDim.new(0, 4)
+list.AutomaticCanvasSize = Enum.AutomaticSize.Y
 
-local toggle = button(frame, "", UDim2.new(1, -10, 0, 32), UDim2.new(0, 5, 1, -70))
-local debugBtn = button(frame, "DEBUG (cek nama buah)", UDim2.new(1, -10, 0, 28), UDim2.new(0, 5, 1, -33))
-
-task.spawn(function()
-    while gui.Parent do
-        toggle.Text = cfg.running and "STOP" or "START"
-        task.wait(0.3)
+local filter
+local function render()
+    for _, c in ipairs(list:GetChildren()) do
+        if c:IsA("Frame") then c:Destroy() end
     end
-end)
-
-toggle.MouseButton1Click:Connect(function()
-    if not cfg.running and next(cfg.selected) == nil then
-        return notify("Pilih minimal satu mutasi.")
-    end
-    cfg.running = not cfg.running
-    cfg.visited = {}
-    save()
-    if cfg.running then task.spawn(run) end
-end)
-
--- Mencetak semua objek yang mengandung nama mutasi (lihat di console F9)
-debugBtn.MouseButton1Click:Connect(function()
-    local out = {}
-    for _, obj in ipairs(workspace:GetDescendants()) do
-        local text = getText(obj):lower()
-        for _, m in ipairs(MUTATIONS) do
-            if hasWord(text, m) then
-                table.insert(out, obj.ClassName .. " | " .. text .. " | " .. obj:GetFullName())
-                break
-            end
+    local shown = 0
+    for _, it in ipairs(items) do
+        local key = it.name .. " " .. it.job
+        if shown < 60 and (not filter or has(it.name, filter))
+            and key:lower():find(search.Text:lower(), 1, true) then
+            shown += 1
+            local row = new("Frame", list, 0, 0, 394, 42)
+            local label = new("TextLabel", row, 8, 2, 300, 38, ("%s\nServer %s - %ds lalu%s"):format(
+                it.name, it.job:sub(1, 8), os.time() - it.t, it.job == game.JobId and " (di sini)" or ""))
+            label.TextXAlignment = Enum.TextXAlignment.Left
+            local b = new("TextButton", row, 320, 8, 66, 26, "Join", BLUE)
+            b.MouseButton1Click:Connect(function() join(it.job) end)
         end
     end
-    print(table.concat(out, "\n"))
-    pcall(function() writefile("fruitfinder_debug.txt", table.concat(out, "\n")) end)
-    notify(#out .. " objek dicatat.")
+    title.Text = ("Tree Finder (%d)%s"):format(shown, DB_URL == "" and " - DB kosong" or "")
+    scoutBtn.Text = "Scout: " .. (cfg.scout and "ON" or "OFF")
+end
+
+for _, m in ipairs(MUTATIONS) do
+    local b = new("TextButton", chips, 0, 0, 80, 24, m)
+    b.MouseButton1Click:Connect(function()
+        filter = filter ~= m and m or nil
+        for _, c in ipairs(chips:GetChildren()) do
+            if c:IsA("TextButton") then c.BackgroundColor3 = c.Text == filter and BLUE or CARD end
+        end
+        render()
+    end)
+end
+search:GetPropertyChangedSignal("Text"):Connect(render)
+scoutBtn.MouseButton1Click:Connect(function()
+    cfg.scout, cfg.visited = not cfg.scout, {}
+    save()
+    render()
+end)
+chopBtn.MouseButton1Click:Connect(function()
+    chopping = not chopping
+    chopBtn.Text = "Tebang: " .. (chopping and "ON" or "OFF")
+    if chopping then task.spawn(chop) end
 end)
 
-if cfg.running then task.spawn(run) end
+render()
+task.spawn(function()
+    local joined = os.clock()
+    while alive() do
+        refresh()
+        render()
+        if cfg.scout and not chopping and os.clock() - joined > 20 then hop() end
+        task.wait(10)
+    end
+end)
