@@ -1,4 +1,4 @@
--- AUTO FARM v9 | Chop a Tree and Grow an Egg
+-- AUTO FARM v10 | Chop a Tree and Grow an Egg
 repeat task.wait() until game:IsLoaded()
 local player = game:GetService("Players").LocalPlayer
 local env = (getgenv and getgenv()) or _G
@@ -201,7 +201,6 @@ local function treeText(tree)
         local m = o:GetAttribute("Mutation")
         if m then table.insert(t, tostring(m)) end
     end
-    
     return table.concat(t, " "):lower()
 end
 local function matches(tree, base)
@@ -252,6 +251,7 @@ local function refresh()
         cache.trees, cache.treeTime = all, now
     end
 end
+
 
 local function pickTree(from)
     refresh()
@@ -346,10 +346,10 @@ local function patrol(char)
     local near = false
     root.Anchored = false
     char:PivotTo(CFrame.new(point + Vector3.new(0, 20, 0)))
-    task.wait(0.2)
+    task.wait()
     root.Anchored = true
     status("Mencari... jarak " .. patrolAt)
-    task.wait(1.2)
+    task.wait(0.5)
     cache.treeTime, cache.signTime = -99, -99
     refresh()
     for _, t in ipairs(cache.trees) do
@@ -361,6 +361,55 @@ end
 local function unanchor()
     local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
     if root then root.Anchored = false end
+end
+local spots = {}
+pcall(function() spots = Http:JSONDecode(readfile("scfall_lokasi.json")) end)
+local function setSpot(name)
+    local char = player.Character
+    if not char then return end
+    local p = char:GetPivot().Position
+    spots[name] = {p.X, p.Y, p.Z}
+    pcall(function() writefile("scfall_lokasi.json", Http:JSONEncode(spots)) end)
+    status("Lokasi " .. name .. " disimpan")
+end
+local function spotPos(name)
+    local v = spots[name]
+    return v and Vector3.new(v[1], v[2], v[3])
+end
+-- ambil buah jatuh di dekat pohon (bukan milik pemain lain)
+local function ofPlayer(o)
+    local m = o:FindFirstAncestorWhichIsA("Model")
+    while m do
+        if m:FindFirstChildOfClass("Humanoid") then return true end
+        m = m:FindFirstAncestorWhichIsA("Model")
+    end
+    return false
+end
+local function collect(char, base)
+    task.wait(0.15) -- beri waktu buah muncul
+    for _, o in ipairs(workspace:GetDescendants()) do
+        local prompt = o:IsA("ProximityPrompt")
+        if (prompt or (o:IsA("TextLabel") and o.Text:lower():find("xp"))) and not ofPlayer(o) then
+            local pos
+            if prompt then
+                local part = o.Parent
+                if part:IsA("Attachment") then pos = part.WorldPosition
+                elseif part:IsA("BasePart") then pos = part.Position end
+            else
+                pos = guiPosition(o)
+            end
+            if pos and (pos - base).Magnitude < 25 then
+                char:PivotTo(CFrame.new(pos + Vector3.new(0, 2, 0)))
+                task.wait(0.1)
+                if prompt and fireproximityprompt then fireproximityprompt(o) end
+            end
+        end
+    end
+end
+local function goSafe(char)
+    local pos = spotPos("safe") or (gate and dir and gate - dir * 25)
+    if pos then char:PivotTo(CFrame.new(pos + Vector3.new(0, 3, 0))) end
+    task.wait(0.15)
 end
 local function farmLoop(token)
     local function active() return farming and alive() and env.TF_RUN == token end
@@ -376,8 +425,13 @@ local function farmLoop(token)
                 moveTo(char, hum, tree, base)
                 local tool = equipAxe(char, hum)
                 if tool then tool:Activate() else status("Kapak tidak ditemukan") end
-                while active() and standing(tree) and os.clock() - start < JEDA do
+                while active() and standing(tree) and os.clock() - start < (farmMode == "semua" and JEDA or 1.5) do
+                    if tool then tool:Activate() end
                     task.wait()
+                end
+                if farmMode ~= "semua" and not standing(tree) and active() then
+                    collect(char, base)
+                    goSafe(char)
                 end
                 if standing(tree) then
                     tries[tree] = (tries[tree] or 0) + 1
@@ -390,7 +444,7 @@ local function farmLoop(token)
                 if farmMode ~= "semua" and workspace.StreamingEnabled and active() then
                     patrol(char)
                 else
-                    task.wait(2)
+                    task.wait(0.3)
                 end
             end
         end
@@ -406,85 +460,136 @@ gui.ResetOnSpawn = false
 gui.Parent = (gethui and gethui()) or player:WaitForChild("PlayerGui")
 env.TF_GUI = gui
 
-local OFF, ON = Color3.fromRGB(55, 58, 70), Color3.fromRGB(40, 140, 70)
-local function make(class, parent, text, w, h, color)
+local DARK, LIGHT = Color3.fromRGB(72, 89, 102), Color3.fromRGB(199, 199, 199)
+local ON, OFF = Color3.fromRGB(40, 150, 80), Color3.fromRGB(150, 150, 150)
+local BLACK, WHITE = Color3.new(0, 0, 0), Color3.new(1, 1, 1)
+local function make(class, parent, x, y, w, h, color, text, textColor)
     local o = Instance.new(class, parent)
-    o.Size = UDim2.fromOffset(w, h)
-    o.BackgroundColor3, o.BorderSizePixel = color or OFF, 0
+    o.Position, o.Size = UDim2.fromOffset(x, y), UDim2.fromOffset(w, h)
+    o.BackgroundColor3, o.BorderSizePixel = color, 0
     if text then
-        o.Text, o.TextColor3, o.TextWrapped = text, Color3.new(1, 1, 1), true
-        o.Font, o.TextSize = Enum.Font.GothamBold, 12
+        o.Text, o.TextColor3 = text, textColor or BLACK
+        o.Font, o.TextSize, o.TextWrapped = Enum.Font.GothamBlack, 12, true
     end
-    Instance.new("UICorner", o)
+    Instance.new("UICorner", o).CornerRadius = UDim.new(0, 12)
     return o
 end
 
-local main = make("Frame", gui, nil, 200, 300, Color3.fromRGB(20, 22, 30))
-main.Position = UDim2.new(0.5, -100, 0, 30)
+local main = make("Frame", gui, 0, 0, 480, 280, DARK)
+main.Position = UDim2.new(0.5, -200, 0, 30)
 main.Active, main.Draggable = true, true
 local scale = Instance.new("UIScale", main)
-scale.Scale = math.min(1, workspace.CurrentCamera.ViewportSize.Y * 0.8 / 300)
-local function at(o, x, y) o.Position = UDim2.fromOffset(x, y) return o end
-at(make("TextLabel", main, "AUTO FARM v9", 130, 26), 6, 6)
-local hide = at(make("TextButton", main, "_", 26, 26), 140, 6)
-local close = at(make("TextButton", main, "X", 26, 26, Color3.fromRGB(180, 50, 50)), 170, 6)
-local label = at(make("TextLabel", main, "Siap", 188, 32), 6, 36)
+local view = workspace.CurrentCamera.ViewportSize
+scale.Scale = math.min(1, view.X * 0.6 / 480, view.Y * 0.8 / 280)
+make("TextLabel", main, 14, 8, 280, 26, LIGHT, "SC BY FALL")
+local stats = make("TextLabel", main, 302, 8, 106, 26, DARK, "", WHITE)
+local hide = make("TextButton", main, 410, 8, 28, 26, DARK, "_", WHITE)
+local close = make("TextButton", main, 442, 8, 28, 26, DARK, "X", Color3.fromRGB(255, 40, 40))
+local label = make("TextLabel", main, 126, 252, 340, 22, DARK, "Siap", WHITE)
 status = function(t) label.Text = t end
-local body = at(make("ScrollingFrame", main, nil, 188, 202, main.BackgroundColor3), 6, 72)
-body.CanvasSize, body.AutomaticCanvasSize, body.ScrollBarThickness = UDim2.new(), Enum.AutomaticSize.Y, 4
-local layout = Instance.new("UIListLayout", body)
-layout.Padding, layout.SortOrder = UDim.new(0, 4), Enum.SortOrder.LayoutOrder
+
+local pages, tabs = {}, {}
+local function showPage(name)
+    for key, page in pairs(pages) do
+        page.Visible = key == name
+        tabs[key].BackgroundColor3 = key == name and WHITE or LIGHT
+    end
+end
+for i, name in ipairs({"AUTO", "EVENT", "SHOP", "MISC"}) do
+    tabs[name] = make("TextButton", main, 14, 46 + (i - 1) * 40, 104, 34, LIGHT, name)
+    local page = make("ScrollingFrame", main, 126, 46, 342, 202, LIGHT)
+    page.CanvasSize, page.AutomaticCanvasSize, page.ScrollBarThickness = UDim2.new(), Enum.AutomaticSize.Y, 4
+    local layout = Instance.new("UIListLayout", page)
+    layout.Padding, layout.SortOrder = UDim.new(0, 4), Enum.SortOrder.LayoutOrder
+    layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+    pages[name] = page
+    tabs[name].MouseButton1Click:Connect(function() showPage(name) end)
+end
+showPage("AUTO")
+
 local order = 0
-local function item(class, text, color, parent, h)
+local function row(page, text)
     order += 1
-    local o = make(class, parent or body, text, 180, h or 28, color)
-    o.LayoutOrder = order
-    return o
+    local f = make("Frame", pages[page], 0, 0, 326, 30, DARK)
+    f.LayoutOrder = order
+    local t = make("TextLabel", f, 12, 0, 170, 30, DARK, text, WHITE)
+    t.TextXAlignment = Enum.TextXAlignment.Left
+    return f
 end
-local function toggle(button, name, on)
-    button.Text = name .. (on and ": ON" or ": OFF")
-    button.BackgroundColor3 = on and ON or OFF
+local function switch(page, text, callback)
+    local f = row(page, text)
+    local bar = make("TextButton", f, 266, 4, 48, 22, OFF, "")
+    local knob = make("Frame", bar, 2, 2, 18, 18, WHITE)
+    local state = false
+    local function set(on)
+        state = on
+        bar.BackgroundColor3 = on and ON or OFF
+        knob.Position = UDim2.fromOffset(on and 28 or 2, 2)
+    end
+    bar.MouseButton1Click:Connect(function()
+        set(not state)
+        callback(state)
+    end)
+    return set
 end
-local function input(hint, apply)
-    local box = item("TextBox", "")
-    box.PlaceholderText, box.ClearTextOnFocus = hint, false
-    box.FocusLost:Connect(function() apply(box.Text) skip = {} end)
+local function button(page, text, callback)
+    local b = make("TextButton", row(page, text), 206, 4, 108, 22, LIGHT, "OK")
+    b.MouseButton1Click:Connect(function() callback(b) end)
+end
+local function dropdown(page, text, options, multi, apply)
+    local head = make("TextButton", row(page, text), 184, 4, 130, 22, LIGHT, "select... v")
+    order += 1
+    local list = make("ScrollingFrame", pages[page], 0, 0, 326, 96, DARK)
+    list.LayoutOrder, list.Visible = order, false
+    list.CanvasSize, list.AutomaticCanvasSize = UDim2.new(), Enum.AutomaticSize.Y
+    local grid = Instance.new("UIGridLayout", list)
+    grid.CellSize, grid.SortOrder = UDim2.fromOffset(101, 22), Enum.SortOrder.LayoutOrder
+    local chosen = {}
+    head.MouseButton1Click:Connect(function() list.Visible = not list.Visible end)
+    for i, name in ipairs(options) do
+        local b = make("TextButton", list, 0, 0, 101, 22, LIGHT, name)
+        b.LayoutOrder = i
+        b.MouseButton1Click:Connect(function()
+            if not multi then
+                chosen = {}
+                list.Visible = false
+                for _, c in ipairs(list:GetChildren()) do
+                    if c:IsA("TextButton") then c.BackgroundColor3 = LIGHT end
+                end
+            end
+            chosen[name] = not chosen[name] or nil
+            b.BackgroundColor3 = chosen[name] and ON or LIGHT
+            local n, first = 0, nil
+            for k in pairs(chosen) do n, first = n + 1, k end
+            head.Text = n == 0 and "select... v" or n == 1 and first or (n .. " dipilih")
+            apply(chosen)
+            skip = {}
+        end)
+    end
 end
 
-local modeBtns = {
-    semua = item("TextButton", "Farm Semua: OFF"),
-    coklat = item("TextButton", "Farm Coklat: OFF"),
-}
-item("TextLabel", "— Farm Fruit —", main.BackgroundColor3, body, 20)
-input("Zona, mis. 1,27 (kosong=semua)", function(t)
+local zoneList = {}
+for i = 1, 30 do zoneList[i] = "Zona " .. i end
+dropdown("AUTO", "ZONE", zoneList, true, function(c)
     zonePick = {}
-    for n in t:gmatch("%d+") do zonePick[tonumber(n)] = true end
+    for name in pairs(c) do zonePick[tonumber(name:match("%d+"))] = true end
 end)
-input("Giant %, mis. 500-1000", function(t)
-    local a, b = t:match("(%d+)%D+(%d+)")
+dropdown("AUTO", "MUTASI", {"Giant","Shiny","Bloom","Gold","Wet","Toxic","Frozen","Electric",
+    "Chocolate","Volcanic","Diamond","Rainbow","Void","Dark Matter","Astral","Divine"}, true,
+    function(c) picked = c end)
+dropdown("AUTO", "GIANT", {"Semua", "500-1000%", "500-700%", "700-1000%"}, false, function(c)
+    local key = next(c)
+    local a, b = tostring(key):match("(%d+)%-(%d+)")
     giant = a and {tonumber(a), tonumber(b)}
 end)
-local grid = item("Frame", nil, main.BackgroundColor3, body, 8 * 26)
-local cells = Instance.new("UIGridLayout", grid)
-cells.CellSize, cells.CellPadding = UDim2.fromOffset(88, 22), UDim2.fromOffset(4, 4)
-for _, name in ipairs({"Giant","Shiny","Bloom","Gold","Wet","Toxic","Frozen","Electric","Chocolate",
-    "Volcanic","Diamond","Rainbow","Void","Dark Matter","Astral","Divine"}) do
-    local b = make("TextButton", grid, name, 88, 22)
-    b.MouseButton1Click:Connect(function()
-        picked[name] = not picked[name] or nil
-        b.BackgroundColor3 = picked[name] and ON or OFF
-        skip = {}
-    end)
-end
-modeBtns.pilih = item("TextButton", "Farm Fruit: OFF")
 
 local mode
-local names = {semua = "Farm Semua", coklat = "Farm Coklat", pilih = "Farm Fruit"}
+local setters = {}
 local function setMode(new)
     mode = new
     farming, farmMode = new ~= nil, new or "semua"
     env.TF_RUN = os.clock()
-    for key, b in pairs(modeBtns) do toggle(b, names[key], key == new) end
+    for key, set in pairs(setters) do set(key == new) end
     unanchor()
     freezeCamera(farming)
     if farming then
@@ -495,18 +600,86 @@ local function setMode(new)
         status("Berhenti")
     end
 end
-for key, b in pairs(modeBtns) do
-    b.MouseButton1Click:Connect(function() setMode(mode ~= key and key or nil) end)
+local function farmSwitch(page, text, key)
+    setters[key] = switch(page, text, function(on) setMode(on and key or nil) end)
 end
+farmSwitch("AUTO", "AUTO FARM", "pilih")
+farmSwitch("AUTO", "CROP ALL", "semua")
+farmSwitch("EVENT", "FARM COKLAT", "coklat")
 
-item("TextLabel", "— Lainnya —", main.BackgroundColor3, body, 20)
-local camBtn = item("TextButton", "Kamera Diam: ON", ON)
-local decorBtn = item("TextButton", "Abaikan pohon terdekat")
-input("Strength, mis. 10.2Dc", function(t) manualStrength = toNumber(t) end)
-local noclipBtn = item("TextButton", "NoClip: OFF")
-local espBtn = item("TextButton", "ESP: OFF")
-local colorBtn = item("TextButton", "Warna ESP: Putih")
-local serverBtn = item("TextButton", "Server Sepi")
+-- Train: ke tempat latihan dan klik boost gratis
+local training, setTrain = false, nil
+local function clickFree()
+    for _, b in ipairs(player.PlayerGui:GetDescendants()) do
+        if b:IsA("GuiButton") and b.Visible then
+            local text = b.Name .. (b:IsA("TextButton") and b.Text or "")
+            for _, c in ipairs(b:GetDescendants()) do
+                if c:IsA("TextLabel") then text = text .. " " .. c.Text end
+            end
+            text = text:lower()
+            -- hanya tombol bertulisan gratis, supaya Robux tidak terpakai
+            if text:find("boost") and (text:find("free") or text:find("gratis")) then
+                if firesignal then
+                    firesignal(b.Activated)
+                    firesignal(b.MouseButton1Click)
+                end
+            end
+        end
+    end
+end
+local function trainLoop()
+    while training and alive() do
+        local char, pos = player.Character, spotPos("train")
+        if char and pos then
+            if (char:GetPivot().Position - pos).Magnitude > 8 then char:PivotTo(CFrame.new(pos)) end
+            local tool = char:FindFirstChildOfClass("Tool")
+            if tool then tool:Activate() end
+            clickFree()
+            status("Training...")
+        end
+        task.wait(0.3)
+    end
+end
+setTrain = switch("AUTO", "TRAIN", function(on)
+    if on and not spotPos("train") then
+        setTrain(false)
+        return status("Berdiri di tempat Train, lalu MISC > Set Train")
+    end
+    training = on
+    if on then
+        setMode(nil)
+        task.spawn(trainLoop)
+    end
+end)
+row("SHOP", "Belum ada fitur")
+
+-- anti knockback
+local anti
+local function setAnti(on)
+    if anti then anti:Disconnect() anti = nil end
+    local function states(value)
+        local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+        if hum then
+            hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, value)
+            hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, value)
+        end
+        return hum
+    end
+    states(true)
+    if on then
+        anti = game:GetService("RunService").Heartbeat:Connect(function()
+            local hum = states(false)
+            local root = hum and player.Character:FindFirstChild("HumanoidRootPart")
+            if not root then return end
+            hum.PlatformStand = false
+            local v = root.AssemblyLinearVelocity
+            if Vector3.new(v.X, 0, v.Z).Magnitude > hum.WalkSpeed * 1.3 + 5 then
+                root.AssemblyLinearVelocity = Vector3.new(0, math.min(v.Y, 0), 0)
+                root.AssemblyAngularVelocity = Vector3.zero
+            end
+        end)
+    end
+end
 
 -- NoClip
 local noclip, changed = nil, {}
@@ -524,7 +697,6 @@ local function setNoclip(on)
             end
         end)
     end
-    toggle(noclipBtn, "NoClip", on)
 end
 
 -- ESP: siluet berwarna dan nama pemain
@@ -558,22 +730,19 @@ local function drawEsp()
     end
 end
 task.spawn(function()
+    local frames, last = 0, os.clock()
+    local tick = game:GetService("RunService").RenderStepped:Connect(function() frames += 1 end)
     while alive() do
+        task.wait(1)
+        local now = os.clock()
+        local fps = math.floor(frames / math.max(now - last, 0.01))
+        stats.Text = fps .. " FPS " .. math.floor(player:GetNetworkPing() * 2000) .. " MS"
+        frames, last = 0, now
         if esp then drawEsp() end
-        task.wait(2)
     end
+    tick:Disconnect()
 end)
-espBtn.MouseButton1Click:Connect(function()
-    esp = not esp
-    toggle(espBtn, "ESP", esp)
-    drawEsp()
-end)
-colorBtn.MouseButton1Click:Connect(function()
-    color = color % #COLORS + 1
-    colorBtn.Text = "Warna ESP: " .. COLORS[color][1]
-    drawEsp()
-end)
-noclipBtn.MouseButton1Click:Connect(function() setNoclip(noclip == nil) end)
+
 -- pindah ke server paling sepi
 local SCRIPT_URL = "https://raw.githubusercontent.com/Xorpps/F/refs/heads/main/fruitfinder.lua"
 local queued = false
@@ -606,13 +775,20 @@ local function smallServer()
     if not sent then status("Gagal pindah server, coba lagi") end
 end
 
-serverBtn.MouseButton1Click:Connect(smallServer)
-camBtn.MouseButton1Click:Connect(function()
-    stillCamera = not stillCamera
-    camBtn.Text = "Kamera Diam: " .. (stillCamera and "ON" or "OFF")
-    camBtn.BackgroundColor3 = stillCamera and ON or OFF
-    freezeCamera(farming)
+switch("MISC", "ANTI KNOCKBACK", setAnti)
+switch("MISC", "NOCLIP", setNoclip)
+switch("MISC", "ESP PLAYER", function(on) esp = on drawEsp() end)
+button("MISC", "WARNA ESP", function(b)
+    color = color % #COLORS + 1
+    b.Text = COLORS[color][1]
+    drawEsp()
 end)
+local camOn = switch("MISC", "KAMERA DIAM", function(on) stillCamera = on freezeCamera(farming) end)
+camOn(true)
+button("MISC", "SET SAFE ZONE", function() setSpot("safe") end)
+button("MISC", "SET TRAIN", function() setSpot("train") end)
+button("MISC", "SERVER SEPI", smallServer)
+local decorBtn = make("TextButton", row("MISC", "ABAIKAN POHON"), 206, 4, 108, 22, LIGHT, "OK")
 decorBtn.MouseButton1Click:Connect(function()
     local char = player.Character
     if not char then return end
@@ -632,15 +808,13 @@ decorBtn.MouseButton1Click:Connect(function()
     status("Pohon diabaikan (" .. #decor .. ")")
 end)
 
--- sembunyikan menjadi logo bulat
-local logo = make("TextButton", gui, "AF", 44, 44, ON)
-logo.Position, logo.Visible, logo.Draggable = main.Position, false, true
-logo:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
-hide.MouseButton1Click:Connect(function() logo.Position, logo.Visible, main.Visible = main.Position, true, false end)
-logo.MouseButton1Click:Connect(function() main.Position, main.Visible, logo.Visible = logo.Position, true, false end)
-
--- tarik sudut kanan bawah untuk mengubah ukuran
-local grip = at(make("TextButton", main, "◢", 24, 20), 172, 277)
+-- kecilkan menjadi tombol "SC BY FALL"
+local logo = make("TextButton", gui, 10, 80, 130, 40, LIGHT, "SC BY FALL  ≡")
+logo.Visible, logo.Draggable = false, true
+hide.MouseButton1Click:Connect(function() logo.Visible, main.Visible = true, false end)
+logo.MouseButton1Click:Connect(function() main.Visible, logo.Visible = true, false end)
+-- tarik sudut kiri bawah untuk mengubah ukuran
+local grip = make("TextButton", main, 8, 250, 28, 24, DARK, "↙", WHITE)
 local from, startScale
 grip.InputBegan:Connect(function(i)
     if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
@@ -650,7 +824,7 @@ end)
 local moved = Input.InputChanged:Connect(function(i)
     if from and (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseMovement) then
         local d = i.Position - from
-        scale.Scale = math.clamp(startScale + (d.X + d.Y) / 400, 0.6, 1.8)
+        scale.Scale = math.clamp(startScale + (d.Y - d.X) / 400, 0.6, 1.8)
     end
 end)
 local ended = Input.InputEnded:Connect(function(i)
@@ -660,8 +834,10 @@ local ended = Input.InputEnded:Connect(function(i)
 end)
 
 close.MouseButton1Click:Connect(function()
+    training = false
     setMode(nil)
     setNoclip(false)
+    setAnti(false)
     esp = false
     clearMarks()
     moved:Disconnect()
