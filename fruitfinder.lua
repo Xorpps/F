@@ -117,10 +117,18 @@ local function visible(m)
     end
     return false
 end
+local function inFarm(pos)
+    local a, b = cfg.cornerA, cfg.cornerB
+    if not (a and b) then return false end
+    return pos.X >= math.min(a[1], b[1]) and pos.X <= math.max(a[1], b[1])
+        and pos.Z >= math.min(a[2], b[2]) and pos.Z <= math.max(a[2], b[2])
+end
 local function trees()
     local list = {}
     for _, o in ipairs(workspace:GetDescendants()) do
-        if o:IsA("Model") and o.Name:lower():find("tree") and visible(o) then
+        local n = o.Name:lower()
+        if o:IsA("Model") and n:find("tree") and not n:find("christmas") and not n:find("xmas")
+            and inFarm(o:GetPivot().Position) and visible(o) then
             local nested = o:FindFirstAncestorWhichIsA("Model")
             if not (nested and nested.Name:lower():find("tree$")) then table.insert(list, o) end
         end
@@ -178,7 +186,23 @@ local open = new("TextButton", gui, 10, 80, 44, 30, "TF", BLUE)
 local main = new("Frame", gui, 70, 30, 420, 300, nil, DARK)
 main.Active, main.Draggable = true, true
 open.MouseButton1Click:Connect(function() main.Visible = not main.Visible end)
-local title = new("TextLabel", main, 10, 6, 220, 26, "Tree Finder", DARK)
+local title = new("TextLabel", main, 10, 6, 125, 26, "Tree Finder", DARK)
+local farmBtn = new("TextButton", main, 136, 6, 90, 26, "Set Farm")
+local scale = Instance.new("UIScale", main)
+scale.Scale = math.min(1, workspace.CurrentCamera.ViewportSize.Y * 0.75 / 300)
+farmBtn.MouseButton1Click:Connect(function()
+    local char = player.Character
+    if not char then return end
+    local p = char:GetPivot().Position
+    if not cfg.cornerA or cfg.cornerB then
+        cfg.cornerA, cfg.cornerB = {p.X, p.Z}, nil
+        farmBtn.Text = "Set sudut 2"
+    else
+        cfg.cornerB = {p.X, p.Z}
+        farmBtn.Text = "Farm disimpan"
+    end
+    save()
+end)
 title.TextXAlignment = Enum.TextXAlignment.Left
 local scoutBtn = new("TextButton", main, 230, 6, 90, 26, "")
 local chopBtn = new("TextButton", main, 324, 6, 90, 26, "Tebang: OFF")
@@ -238,6 +262,7 @@ scoutBtn.MouseButton1Click:Connect(function()
     render()
 end)
 chopBtn.MouseButton1Click:Connect(function()
+    if not cfg.cornerB then farmBtn.Text = "Set 2 sudut!" return end
     chopping = not chopping
     chopBtn.Text = "Tebang: " .. (chopping and "ON" or "OFF")
     if chopping then task.spawn(chop) end
