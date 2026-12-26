@@ -492,4 +492,7 @@ camBtn.MouseButton1Click:Connect(function()
     camBtn.BackgroundColor3 = stillCamera and ON or OFF
     freezeCamera(farming)
 end)
-decorBtn.MouseButton1Click:Connect(function
+box.FocusLost:Connect(function()
+    manualStrength = toNumber(box.Text)
+    skip = {}
+end)
