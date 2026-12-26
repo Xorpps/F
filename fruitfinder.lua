@@ -110,56 +110,124 @@ end
 
 ---------------- AUTO TEBANG ----------------
 local chopping = false
+local MIN_HEIGHT = 8 -- lebih pendek dari ini dianggap tunggul
 local function visible(m)
     if not m.Parent then return false end
+    local low, high = math.huge, -math.huge
     for _, p in ipairs(m:GetDescendants()) do
-        if p:IsA("BasePart") and p.Transparency < 1 then return true end
+        if p:IsA("BasePart") and p.Transparency < 0.9 then
+            local c, h = p.CFrame, p.Size / 2
+            local half = math.abs(c.RightVector.Y) * h.X + math.abs(c.UpVector.Y) * h.Y
+                + math.abs(c.LookVector.Y) * h.Z
+            low, high = math.min(low, p.Position.Y - half), math.max(high, p.Position.Y + half)
+        end
     end
-    return false
+    return high - low >= MIN_HEIGHT
 end
-local function inFarm(pos)
-    local a, b = cfg.cornerA, cfg.cornerB
-    if not (a and b) then return false end
-    return pos.X >= math.min(a[1], b[1]) and pos.X <= math.max(a[1], b[1])
-        and pos.Z >= math.min(a[2], b[2]) and pos.Z <= math.max(a[2], b[2])
+local LEBAR = 100   -- setengah lebar koridor farm (stud)
+local MACET = 12    -- detik sebelum pohon dianggap terlalu keras / macet
+local skip, fails, hard = {}, {}, {}
+
+local function isTree(o)
+    local n = o.Name:lower()
+    if not (o:IsA("Model") and n:find("tree")) or n:find("christmas") or n:find("xmas") then return false end
+    local up = o:FindFirstAncestorWhichIsA("Model")
+    return not (up and up.Name:lower():find("tree$"))
+end
+local function kind(m) -- nama jenis pohon tanpa mutasi
+    local n = m.Name:lower()
+    for _, w in ipairs(MUTATIONS) do n = n:gsub(w:lower(), "") end
+    return (n:gsub("[%d%p%s]", ""))
+end
+local gate -- papan "New trees" di gerbang farm
+local function findGate()
+    for _, root in ipairs({workspace, player.PlayerGui}) do
+        for _, o in ipairs(root:GetDescendants()) do
+            if o:IsA("TextLabel") and o.Text:lower():find("new trees") then
+                local g = o:FindFirstAncestorWhichIsA("SurfaceGui") or o:FindFirstAncestorWhichIsA("BillboardGui")
+                local part = g and (g.Adornee or g:FindFirstAncestorWhichIsA("BasePart"))
+                if part then return part.Position end
+            end
+        end
+    end
 end
 local function trees()
-    local list = {}
+    gate = gate or findGate()
+    local all, sum = {}, Vector3.zero
     for _, o in ipairs(workspace:GetDescendants()) do
-        local n = o.Name:lower()
-        if o:IsA("Model") and n:find("tree") and not n:find("christmas") and not n:find("xmas")
-            and inFarm(o:GetPivot().Position) and visible(o) then
-            local nested = o:FindFirstAncestorWhichIsA("Model")
-            if not (nested and nested.Name:lower():find("tree$")) then table.insert(list, o) end
+        if isTree(o) then
+            table.insert(all, o)
+            sum += o:GetPivot().Position
         end
+    end
+    local dir
+    if gate and #all > 0 then
+        local d = sum / #all - gate
+        dir = math.abs(d.X) > math.abs(d.Z) and Vector3.new(math.sign(d.X), 0, 0)
+            or Vector3.new(0, 0, math.sign(d.Z))
+    end
+    local list, now = {}, os.clock()
+    for _, o in ipairs(all) do
+        local ok = (skip[o] or 0) < now and (hard[kind(o)] or 0) < now
+        if ok and dir then
+            local r = o:GetPivot().Position - gate
+            local along = r:Dot(dir)
+            local side = Vector3.new(r.X, 0, r.Z) - dir * along
+            ok = along > 0 and side.Magnitude <= LEBAR
+        end
+        if ok and visible(o) then table.insert(list, o) end
     end
     return list
 end
+local function nearest(list, from)
+    local best, dist = nil, math.huge
+    for _, t in ipairs(list) do
+        local d = (t:GetPivot().Position - from).Magnitude
+        if d < dist then best, dist = t, d end
+    end
+    return best
+end
+local function axe(char)
+    for _, box in ipairs({char, player.Backpack}) do
+        for _, t in ipairs(box:GetChildren()) do
+            if t:IsA("Tool") and t.Name:lower():find("axe") then return t end
+        end
+    end
+    return player.Backpack:FindFirstChildOfClass("Tool") or char:FindFirstChildOfClass("Tool")
+end
 local function chop()
     while chopping and alive() do
-        local list = trees()
-        if #list == 0 then print("[TreeFinder] pohon tidak ditemukan") end
-        for _, tree in ipairs(list) do
-            local start = os.clock()
-            while chopping and alive() and visible(tree) and os.clock() - start < 30 do
-                local char = player.Character
-                local hum = char and char:FindFirstChildOfClass("Humanoid")
-                if hum and hum.Health > 0 then
-                    local pos = tree:GetPivot().Position
-                    local front = pos + Vector3.new(0, 3, 5)
-                    char:PivotTo(CFrame.lookAt(front, Vector3.new(pos.X, front.Y, pos.Z)))
-                    local tool = char:FindFirstChildOfClass("Tool")
-                        or player.Backpack:FindFirstChildOfClass("Tool")
-                    if tool then hum:EquipTool(tool) tool:Activate() end
-                    for _, p in ipairs(tree:GetDescendants()) do
-                        if p:IsA("ProximityPrompt") and fireproximityprompt then fireproximityprompt(p) end
-                    end
+        local char = player.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local tree = hum and hum.Health > 0 and nearest(trees(), char:GetPivot().Position)
+        if tree then
+            local start, k = os.clock(), kind(tree)
+            while chopping and alive() and char.Parent and visible(tree) and os.clock() - start < MACET do
+                local pos = tree:GetPivot().Position
+                local front = pos + Vector3.new(0, 3, 5)
+                char:PivotTo(CFrame.lookAt(front, Vector3.new(pos.X, front.Y, pos.Z)))
+                local tool = axe(char)
+                if tool then
+                    if tool.Parent ~= char then hum:EquipTool(tool) end
+                    tool:Activate()
+                end
+                for _, p in ipairs(tree:GetDescendants()) do
+                    if p:IsA("ProximityPrompt") and fireproximityprompt then fireproximityprompt(p) end
                 end
                 task.wait(0.25)
             end
-            if not chopping then break end
+            if not visible(tree) then
+                fails[k] = 0
+            elseif os.clock() - start >= MACET then
+                skip[tree] = os.clock() + 120
+                fails[k] = (fails[k] or 0) + 1
+                -- 2 kali gagal berturut-turut: jenis ini dihindari 5 menit
+                if fails[k] >= 2 then hard[k], fails[k] = os.clock() + 300, 0 end
+            end
+        else
+            task.wait(2)
         end
-        task.wait(1)
+        task.wait(0.2)
     end
 end
 
@@ -186,26 +254,9 @@ local open = new("TextButton", gui, 10, 80, 44, 30, "TF", BLUE)
 local main = new("Frame", gui, 70, 30, 420, 300, nil, DARK)
 main.Active, main.Draggable = true, true
 open.MouseButton1Click:Connect(function() main.Visible = not main.Visible end)
-local title = new("TextLabel", main, 10, 6, 125, 26, "Tree Finder", DARK)
-local farmBtn = new("TextButton", main, 136, 6, 90, 26, "Set Farm")
+local title = new("TextLabel", main, 10, 6, 215, 26, "Tree Finder", DARK)
 local scale = Instance.new("UIScale", main)
 scale.Scale = math.min(1, workspace.CurrentCamera.ViewportSize.Y * 0.75 / 300)
-farmBtn.MouseButton1Click:Connect(function()
-    local char = player.Character
-    if not char then return end
-    local p = char:GetPivot().Position
-    if not cfg.cornerA or cfg.cornerB then
-        cfg.cornerA, cfg.cornerB = {p.X, p.Z}, nil
-        farmBtn.Text = "Set sudut 2"
-    else
-        cfg.cornerB = {p.X, p.Z}
-        farmBtn.Text = "Farm disimpan"
-    end
-    save()
-end)
-title.TextXAlignment = Enum.TextXAlignment.Left
-local scoutBtn = new("TextButton", main, 230, 6, 90, 26, "")
-local chopBtn = new("TextButton", main, 324, 6, 90, 26, "Tebang: OFF")
 local search = new("TextBox", main, 8, 38, 404, 26, "")
 search.PlaceholderText, search.ClearTextOnFocus = "Cari buah / mutasi / server", false
 
@@ -262,7 +313,6 @@ scoutBtn.MouseButton1Click:Connect(function()
     render()
 end)
 chopBtn.MouseButton1Click:Connect(function()
-    if not cfg.cornerB then farmBtn.Text = "Set 2 sudut!" return end
     chopping = not chopping
     chopBtn.Text = "Tebang: " .. (chopping and "ON" or "OFF")
     if chopping then task.spawn(chop) end
