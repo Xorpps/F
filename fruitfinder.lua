@@ -492,6 +492,24 @@ camBtn.MouseButton1Click:Connect(function()
     camBtn.BackgroundColor3 = stillCamera and ON or OFF
     freezeCamera(farming)
 end)
+decorBtn.MouseButton1Click:Connect(function()
+    local char = player.Character
+    if not char then return end
+    local pos = char:GetPivot().Position
+    local best, dist = nil, 20
+    for _, o in ipairs(workspace:GetDescendants()) do
+        if isTree(o) then
+            local ok, base = standing(o)
+            if ok and not isDecor(base) and (base - pos).Magnitude < dist then
+                best, dist = base, (base - pos).Magnitude
+            end
+        end
+    end
+    if not best then return status("Tidak ada pohon di dekatmu") end
+    table.insert(decor, {best.X, best.Z})
+    pcall(function() writefile(FILE, Http:JSONEncode(decor)) end)
+    status("Pohon diabaikan (" .. #decor .. ")")
+end)
 box.FocusLost:Connect(function()
     manualStrength = toNumber(box.Text)
     skip = {}
