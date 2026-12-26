@@ -9,9 +9,9 @@ workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
 
 local MIN_TINGGI = 8  -- di bawah ini dianggap tunggul
 local LEBAR = 100     -- setengah lebar area farm
-local JEDA = 0.5      -- detik di tiap pohon sebelum pindah
+local JEDA = 0.3      -- detik di tiap pohon sebelum pindah
 local BARIS = 15      -- pohon dalam rentang jarak ini dianggap satu baris
-local MAKS = 5        -- tidak tumbang sebanyak ini = dianggap hiasan
+local MAKS = 3        -- tidak tumbang sebanyak ini = dianggap hiasan
 
 local farming, useAxe = false, true
 local manualStrength
