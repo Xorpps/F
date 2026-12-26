@@ -83,7 +83,7 @@ end
 local function queueSelf()
     local q = queue_on_teleport or (syn and syn.queue_on_teleport) or queueonteleport
     if q then
-        q('loadstring(readfile("fruitfinder.lua"))()')
+        q('loadstring(game:HttpGet("https://raw.githubusercontent.com/Xorpps/F/refs/heads/main/fruitfinder.lua"))()')
     else
         notify("Executor tidak mendukung queue_on_teleport. Pakai autoexec.")
     end
