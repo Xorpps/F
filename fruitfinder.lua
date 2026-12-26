@@ -1,60 +1,113 @@
--- Auto Farm Pohon | Chop a Tree and Grow an Egg
+-- AUTO FARM v3 | Chop a Tree and Grow an Egg
 repeat task.wait() until game:IsLoaded()
 local player = game:GetService("Players").LocalPlayer
 local env = (getgenv and getgenv()) or _G
 local ID = tostring(os.clock())
 env.TF_ID = ID
-local function alive() return env.TF_ID == ID end
 if env.TF_GUI then env.TF_GUI:Destroy() end
 
-local MUTATIONS = {"Giant","Shiny","Bloom","Gold","Wet","Toxic","Frozen","Electric","Chocolate",
-    "Volcanic","Diamond","Rainbow","Void","Dark Matter","Astral","Divine"}
-local chopping = false
+local MIN_TINGGI = 8  -- di bawah ini dianggap tunggul
+local LEBAR = 100     -- setengah lebar area farm
+local MACET = 12      -- detik maksimal per pohon
+
+local farming, useAxe = false, true
+local manualStrength
+local gate, dir
+local skip = {}
 local status = function() end
+local function alive() return env.TF_ID == ID end
 
-local MIN_HEIGHT = 8 -- lebih pendek dari ini dianggap tunggul
-local function visible(m)
-    if not m.Parent then return false end
-    local low, high = math.huge, -math.huge
-    for _, p in ipairs(m:GetDescendants()) do
-        if p:IsA("BasePart") and p.Transparency < 0.9 then
-            local c, h = p.CFrame, p.Size / 2
-            local half = math.abs(c.RightVector.Y) * h.X + math.abs(c.UpVector.Y) * h.Y
-                + math.abs(c.LookVector.Y) * h.Z
-            low, high = math.min(low, p.Position.Y - half), math.max(high, p.Position.Y + half)
-        end
+---------------- ANGKA ----------------
+local UNIT = {k = 1e3, m = 1e6, b = 1e9, t = 1e12, qa = 1e15, qd = 1e15, qi = 1e18}
+local function toNumber(text)
+    local n, u = tostring(text):gsub(",", ""):lower():match("([%d%.]+)%s*(%a*)")
+    n = tonumber(n)
+    if not n then return nil end
+    if u == "" then return n end
+    return UNIT[u] and n * UNIT[u]
+end
+local function myStrength()
+    if manualStrength then return manualStrength end
+    local stats = player:FindFirstChild("leaderstats")
+    for _, v in ipairs(stats and stats:GetChildren() or {}) do
+        if v.Name:lower():find("strength") then return toNumber(v.Value) end
     end
-    return high - low >= MIN_HEIGHT
 end
-local LEBAR = 100   -- setengah lebar koridor farm (stud)
-local MACET = 12    -- detik sebelum pohon dianggap terlalu keras / macet
-local skip, fails, hard = {}, {}, {}
 
-local function isTree(o)
-    local n = o.Name:lower()
-    if not (o:IsA("Model") and n:find("tree")) or n:find("christmas") or n:find("xmas") then return false end
-    local up = o:FindFirstAncestorWhichIsA("Model")
-    return not (up and up.Name:lower():find("tree$"))
+---------------- GERBANG DAN ZONA ----------------
+local function guiPosition(label)
+    local g = label:FindFirstAncestorWhichIsA("SurfaceGui") or label:FindFirstAncestorWhichIsA("BillboardGui")
+    local part = g and (g.Adornee or g:FindFirstAncestorWhichIsA("BasePart"))
+    if part and part:IsA("BasePart") then return part.Position, g end
 end
-local function kind(m) -- nama jenis pohon tanpa mutasi
-    local n = m.Name:lower()
-    for _, w in ipairs(MUTATIONS) do n = n:gsub(w:lower(), "") end
-    return (n:gsub("[%d%p%s]", ""))
-end
-local gate -- papan "New trees" di gerbang farm
-local function findGate()
+local function readSigns()
+    local signs, found = {}, {}
     for _, root in ipairs({workspace, player.PlayerGui}) do
         for _, o in ipairs(root:GetDescendants()) do
-            if o:IsA("TextLabel") and o.Text:lower():find("new trees") then
-                local g = o:FindFirstAncestorWhichIsA("SurfaceGui") or o:FindFirstAncestorWhichIsA("BillboardGui")
-                local part = g and (g.Adornee or g:FindFirstAncestorWhichIsA("BasePart"))
-                if part then return part.Position end
+            if o:IsA("TextLabel") then
+                local text = o.Text:gsub("<[^>]->", ""):lower()
+                local pos, g = guiPosition(o)
+                if pos then
+                    if text:find("new trees") then found.gate = pos end
+                    if text:find("strength") and not signs[g] then
+                        local all = ""
+                        for _, l in ipairs(g:GetDescendants()) do
+                            if l:IsA("TextLabel") then all = all .. " " .. l.Text:gsub("<[^>]->", "") end
+                        end
+                        -- angka bersatuan terbesar di papan, misalnya 10K
+                        local need
+                        for num in all:gmatch("[%d%.,]+%a+") do
+                            local v = toNumber(num)
+                            if v and (not need or v > need) then need = v end
+                        end
+                        if need then signs[g] = {pos = pos, need = need} end
+                    end
+                end
             end
         end
     end
+    return found.gate, signs
 end
-local function trees()
-    gate = gate or findGate()
+
+---------------- POHON ----------------
+-- kotak pembungkus dari bagian pohon yang terlihat
+local function bounds(m)
+    local lo, hi
+    for _, p in ipairs(m:GetDescendants()) do
+        if p:IsA("BasePart") and p.Transparency < 0.9 then
+            local c, s = p.CFrame, p.Size / 2
+            local r, u, l = c.RightVector, c.UpVector, c.LookVector
+            local e = Vector3.new(
+                math.abs(r.X) * s.X + math.abs(u.X) * s.Y + math.abs(l.X) * s.Z,
+                math.abs(r.Y) * s.X + math.abs(u.Y) * s.Y + math.abs(l.Y) * s.Z,
+                math.abs(r.Z) * s.X + math.abs(u.Z) * s.Y + math.abs(l.Z) * s.Z)
+            lo = lo and lo:Min(p.Position - e) or p.Position - e
+            hi = hi and hi:Max(p.Position + e) or p.Position + e
+        end
+    end
+    return lo, hi
+end
+local function standing(m)
+    if not m.Parent then return false end
+    local lo, hi = bounds(m)
+    if not lo or hi.Y - lo.Y < MIN_TINGGI then return false end
+    return true, Vector3.new((lo.X + hi.X) / 2, lo.Y, (lo.Z + hi.Z) / 2)
+end
+local function isTree(o)
+    if not o:IsA("Model") then return false end
+    local n = o.Name:lower()
+    if not n:find("tree") or n:find("christmas") or n:find("xmas") then return false end
+    -- abaikan folder/model besar yang berisi banyak pohon
+    for _, c in ipairs(o:GetChildren()) do
+        if c:IsA("Model") and c.Name:lower():find("tree") then return false end
+    end
+    return true
+end
+
+local function pickTree(from)
+    local foundGate, signs = readSigns()
+    gate = gate or foundGate
+    if not gate then return nil, "Gerbang belum terbaca, dekati gerbang farm" end
     local all, sum = {}, Vector3.zero
     for _, o in ipairs(workspace:GetDescendants()) do
         if isTree(o) then
@@ -62,116 +115,141 @@ local function trees()
             sum += o:GetPivot().Position
         end
     end
-    local dir
-    if gate and #all > 0 then
+    if #all == 0 then return nil, "Model pohon tidak ditemukan" end
+    if not dir then
         local d = sum / #all - gate
         dir = math.abs(d.X) > math.abs(d.Z) and Vector3.new(math.sign(d.X), 0, 0)
             or Vector3.new(0, 0, math.sign(d.Z))
     end
-    if not dir then status("Gerbang farm tidak ditemukan") return {} end
-    local list, now = {}, os.clock()
+    local power = myStrength()
+    local best, bestBase, bestDist = nil, nil, math.huge
+    local weak = 0
     for _, o in ipairs(all) do
-        local ok = (skip[o] or 0) < now and (hard[kind(o)] or 0) < now
-        if ok and dir then
-            local r = o:GetPivot().Position - gate
+        local ok, base = standing(o)
+        if ok and (skip[o] or 0) < os.clock() then
+            local r = base - gate
             local along = r:Dot(dir)
-            local side = Vector3.new(r.X, 0, r.Z) - dir * along
-            ok = along > 0 and side.Magnitude <= LEBAR
-        end
-        if ok and visible(o) then table.insert(list, o) end
-    end
-    return list
-end
-local function nearest(list, from)
-    local best, dist = nil, math.huge
-    for _, t in ipairs(list) do
-        local d = (t:GetPivot().Position - from).Magnitude
-        if d < dist then best, dist = t, d end
-    end
-    return best
-end
-local function axe(char)
-    for _, box in ipairs({char, player.Backpack}) do
-        for _, t in ipairs(box:GetChildren()) do
-            if t:IsA("Tool") and t.Name:lower():find("axe") then return t end
+            local side = (Vector3.new(r.X, 0, r.Z) - dir * along).Magnitude
+            if along > 0 and side <= LEBAR then
+                -- syarat zona = papan terakhir yang sudah dilewati
+                local need, last = 0, -math.huge
+                for _, s in pairs(signs) do
+                    local a = (s.pos - gate):Dot(dir)
+                    if a <= along and a > last then need, last = s.need, a end
+                end
+                local dist = (base - from).Magnitude
+                if power and need > power then
+                    weak += 1
+                elseif dist < bestDist then
+                    best, bestBase, bestDist = o, base, dist
+                end
+            end
         end
     end
-    return player.Backpack:FindFirstChildOfClass("Tool") or char:FindFirstChildOfClass("Tool")
+    if best then return best, bestBase end
+    return nil, weak > 0 and ("Sisa " .. weak .. " pohon butuh strength lebih") or "Menunggu pohon tumbuh"
 end
-local function chop()
-    while chopping and alive() do
+
+---------------- TEBANG ----------------
+local function equipAxe(char, hum)
+    local held = char:FindFirstChildOfClass("Tool")
+    if held and held.Name:lower():find("axe") then return held end
+    if useAxe then
+        for _, t in ipairs(player.Backpack:GetChildren()) do
+            if t:IsA("Tool") and t.Name:lower():find("axe") then
+                hum:EquipTool(t)
+                return t
+            end
+        end
+    end
+    return held
+end
+local function farmLoop(token)
+    local function active() return farming and alive() and env.TF_RUN == token end
+    while active() do
         local char = player.Character
         local hum = char and char:FindFirstChildOfClass("Humanoid")
-        local tree = hum and hum.Health > 0 and nearest(trees(), char:GetPivot().Position)
-        if tree then
-            status("Menebang: " .. tree.Name)
-            local start, k = os.clock(), kind(tree)
-            while chopping and alive() and char.Parent and visible(tree) and os.clock() - start < MACET do
-                local pos = tree:GetPivot().Position
-                local front = pos + Vector3.new(0, 3, 5)
-                char:PivotTo(CFrame.lookAt(front, Vector3.new(pos.X, front.Y, pos.Z)))
-                local tool = axe(char)
-                if tool then
-                    if tool.Parent ~= char then hum:EquipTool(tool) end
-                    tool:Activate()
+        if hum and hum.Health > 0 then
+            local tree, info = pickTree(char:GetPivot().Position)
+            if tree and active() then
+                status("Menebang: " .. tree.Name)
+                local base, start = info, os.clock()
+                while active() and char.Parent and standing(tree) and os.clock() - start < MACET do
+                    local front = base + Vector3.new(0, 3, 4)
+                    char:PivotTo(CFrame.lookAt(front, Vector3.new(base.X, front.Y, base.Z)))
+                    local tool = equipAxe(char, hum)
+                    if tool then tool:Activate() else status("Kapak tidak ditemukan") end
+                    task.wait(0.25)
                 end
-                for _, p in ipairs(tree:GetDescendants()) do
-                    if p:IsA("ProximityPrompt") and fireproximityprompt then fireproximityprompt(p) end
-                end
-                task.wait(0.25)
+                if standing(tree) and active() then skip[tree] = os.clock() + 120 end
+            else
+                status(info or "Berhenti")
+                task.wait(2)
             end
-            if not visible(tree) then
-                fails[k] = 0
-            elseif os.clock() - start >= MACET then
-                skip[tree] = os.clock() + 120
-                fails[k] = (fails[k] or 0) + 1
-                -- 2 kali gagal berturut-turut: jenis ini dihindari 5 menit
-                if fails[k] >= 2 then hard[k], fails[k] = os.clock() + 300, 0 end
-            end
-        else
-            if gate then status("Menunggu pohon...") end
-            task.wait(2)
         end
         task.wait(0.2)
     end
 end
 
----------------- GUI ----------------
+---------------- UI ----------------
 local gui = Instance.new("ScreenGui")
 gui.ResetOnSpawn = false
 gui.Parent = (gethui and gethui()) or player:WaitForChild("PlayerGui")
 env.TF_GUI = gui
 
-local function new(class, parent, y, h, text, color)
-    local o = Instance.new(class, parent)
-    o.Position, o.Size = UDim2.fromOffset(8, y), UDim2.new(1, -16, 0, h)
-    o.BackgroundColor3, o.BorderSizePixel = color, 0
-    o.Text, o.TextColor3 = text, Color3.new(1, 1, 1)
-    o.Font, o.TextSize, o.TextWrapped = Enum.Font.GothamBold, 13, true
+local OFF, ON = Color3.fromRGB(55, 58, 70), Color3.fromRGB(40, 140, 70)
+local main = Instance.new("Frame", gui)
+main.Position, main.Size = UDim2.new(1, -230, 0, 60), UDim2.fromOffset(180, 232)
+main.BackgroundColor3 = Color3.fromRGB(20, 22, 30)
+main.Active, main.Draggable = true, true
+Instance.new("UICorner", main)
+local layout = Instance.new("UIListLayout", main)
+layout.Padding, layout.SortOrder = UDim.new(0, 5), Enum.SortOrder.LayoutOrder
+layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+
+local order = 0
+local function item(class, text, h)
+    order += 1
+    local o = Instance.new(class, main)
+    o.LayoutOrder, o.Size = order, UDim2.new(1, -12, 0, h)
+    o.BackgroundColor3, o.BorderSizePixel = OFF, 0
+    o.TextColor3, o.Font, o.TextSize = Color3.new(1, 1, 1), Enum.Font.GothamBold, 12
+    o.Text, o.TextWrapped = text, true
     Instance.new("UICorner", o)
     return o
 end
 
-local main = Instance.new("Frame", gui)
-main.Position, main.Size = UDim2.new(0.5, -100, 0, 60), UDim2.fromOffset(200, 122)
-main.BackgroundColor3 = Color3.fromRGB(18, 20, 28)
-main.Active, main.Draggable = true, true
-Instance.new("UICorner", main)
-
-local OFF, ON = Color3.fromRGB(60, 62, 75), Color3.fromRGB(40, 140, 70)
-local btn = new("TextButton", main, 8, 36, "Auto Farm: OFF", OFF)
-local label = new("TextLabel", main, 50, 28, "Siap", Color3.fromRGB(32, 35, 46))
-local copy = new("TextButton", main, 84, 30, "Salin data pohon", OFF)
+item("TextLabel", "AUTO FARM v3", 24)
+local farmBtn = item("TextButton", "Farm Otomatis: OFF", 34)
+local axeBtn = item("TextButton", "Auto Kapak: ON", 30)
+axeBtn.BackgroundColor3 = ON
+local box = item("TextBox", "", 30)
+box.PlaceholderText, box.ClearTextOnFocus = "Strength, mis. 1.17K", false
+local label = item("TextLabel", "Siap", 44)
+local copy = item("TextButton", "Salin data pohon", 30)
 status = function(t) label.Text = t end
 
-btn.MouseButton1Click:Connect(function()
-    chopping = not chopping
-    btn.Text = "Auto Farm: " .. (chopping and "ON" or "OFF")
-    btn.BackgroundColor3 = chopping and ON or OFF
-    if chopping then task.spawn(chop) else status("Berhenti") end
+farmBtn.MouseButton1Click:Connect(function()
+    farming = not farming
+    farmBtn.Text = "Farm Otomatis: " .. (farming and "ON" or "OFF")
+    farmBtn.BackgroundColor3 = farming and ON or OFF
+    if farming then
+        skip = {}
+        env.TF_RUN = os.clock()
+        task.spawn(farmLoop, env.TF_RUN)
+    else
+        status("Berhenti")
+    end
 end)
-
--- berdiri di dekat tunggul, tekan, lalu tempel hasilnya di chat
+axeBtn.MouseButton1Click:Connect(function()
+    useAxe = not useAxe
+    axeBtn.Text = "Auto Kapak: " .. (useAxe and "ON" or "OFF")
+    axeBtn.BackgroundColor3 = useAxe and ON or OFF
+end)
+box.FocusLost:Connect(function()
+    manualStrength = toNumber(box.Text)
+    skip = {}
+end)
 copy.MouseButton1Click:Connect(function()
     local char = player.Character
     if not (char and setclipboard) then return status("Tidak bisa menyalin") end
