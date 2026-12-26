@@ -1,4 +1,4 @@
--- AUTO FARM v3 | Chop a Tree and Grow an Egg
+-- AUTO FARM v4 | Chop a Tree and Grow an Egg
 repeat task.wait() until game:IsLoaded()
 local player = game:GetService("Players").LocalPlayer
 local env = (getgenv and getgenv()) or _G
@@ -8,17 +8,21 @@ if env.TF_GUI then env.TF_GUI:Destroy() end
 
 local MIN_TINGGI = 8  -- di bawah ini dianggap tunggul
 local LEBAR = 100     -- setengah lebar area farm
-local MACET = 12      -- detik maksimal per pohon
+local JEDA = 0.5      -- detik di tiap pohon sebelum pindah
+local BARIS = 15      -- pohon dalam rentang jarak ini dianggap satu baris
+local MAKS = 12       -- gagal sebanyak ini = lewati sementara
 
 local farming, useAxe = false, true
 local manualStrength
 local gate, dir
-local skip = {}
+local skip, tries = {}, {}
+local cache = {trees = {}, signs = {}, treeTime = -99, signTime = -99}
 local status = function() end
 local function alive() return env.TF_ID == ID end
 
 ---------------- ANGKA ----------------
-local UNIT = {k = 1e3, m = 1e6, b = 1e9, t = 1e12, qa = 1e15, qd = 1e15, qi = 1e18}
+local UNIT = {k = 1e3, m = 1e6, b = 1e9, t = 1e12, qa = 1e15, qd = 1e15, qi = 1e18,
+    qn = 1e18, sx = 1e21, sp = 1e24, oc = 1e27, no = 1e30, dc = 1e33}
 local function toNumber(text)
     local n, u = tostring(text):gsub(",", ""):lower():match("([%d%.]+)%s*(%a*)")
     n = tonumber(n)
@@ -48,7 +52,7 @@ local function readSigns()
                 local text = o.Text:gsub("<[^>]->", ""):lower()
                 local pos, g = guiPosition(o)
                 if pos then
-                    if text:find("new trees") then found.gate = pos end
+                    if text:find("new trees") or text:find("pohon baru") then found.gate = pos end
                     if text:find("strength") and not signs[g] then
                         local all = ""
                         for _, l in ipairs(g:GetDescendants()) do
@@ -104,49 +108,71 @@ local function isTree(o)
     return true
 end
 
-local function pickTree(from)
-    local foundGate, signs = readSigns()
-    gate = gate or foundGate
-    if not gate then return nil, "Gerbang belum terbaca, dekati gerbang farm" end
-    local all, sum = {}, Vector3.zero
-    for _, o in ipairs(workspace:GetDescendants()) do
-        if isTree(o) then
-            table.insert(all, o)
-            sum += o:GetPivot().Position
-        end
+local function refresh()
+    local now = os.clock()
+    if now - cache.signTime > 15 then
+        local foundGate, signs = readSigns()
+        gate = gate or foundGate
+        cache.signs, cache.signTime = signs, now
     end
-    if #all == 0 then return nil, "Model pohon tidak ditemukan" end
+    if now - cache.treeTime > 3 then
+        local all = {}
+        for _, o in ipairs(workspace:GetDescendants()) do
+            if isTree(o) then table.insert(all, o) end
+        end
+        cache.trees, cache.treeTime = all, now
+    end
+end
+
+local function pickTree(from)
+    refresh()
+    if not gate then
+        cache.signTime = -99
+        return nil, "Gerbang belum terbaca, dekati gerbang farm"
+    end
     if not dir then
-        local d = sum / #all - gate
+        local sum, n = Vector3.zero, 0
+        for _, o in ipairs(cache.trees) do
+            if o.Parent then
+                sum += o:GetPivot().Position
+                n += 1
+            end
+        end
+        if n == 0 then return nil, "Model pohon tidak ditemukan" end
+        local d = sum / n - gate
         dir = math.abs(d.X) > math.abs(d.Z) and Vector3.new(math.sign(d.X), 0, 0)
             or Vector3.new(0, 0, math.sign(d.Z))
     end
     local power = myStrength()
-    local best, bestBase, bestDist = nil, nil, math.huge
-    local weak = 0
-    for _, o in ipairs(all) do
+    local list, first, weak = {}, math.huge, 0
+    for _, o in ipairs(cache.trees) do
         local ok, base = standing(o)
         if ok and (skip[o] or 0) < os.clock() then
-            local r = base - gate
-            local along = r:Dot(dir)
-            local side = (Vector3.new(r.X, 0, r.Z) - dir * along).Magnitude
-            if along > 0 and side <= LEBAR then
-                -- syarat zona = papan terakhir yang sudah dilewati
+            local rel = base - gate
+            local along = rel:Dot(dir)
+            local side = (Vector3.new(rel.X, 0, rel.Z) - dir * along).Magnitude
+            if along > -10 and side <= LEBAR then
                 local need, last = 0, -math.huge
-                for _, s in pairs(signs) do
-                    local a = (s.pos - gate):Dot(dir)
-                    if a <= along and a > last then need, last = s.need, a end
+                for _, sign in pairs(cache.signs) do
+                    local a = (sign.pos - gate):Dot(dir)
+                    if a <= along and a > last then need, last = sign.need, a end
                 end
-                local dist = (base - from).Magnitude
                 if power and need > power then
                     weak += 1
-                elseif dist < bestDist then
-                    best, bestBase, bestDist = o, base, dist
+                else
+                    table.insert(list, {tree = o, base = base, along = along})
+                    first = math.min(first, along)
                 end
             end
         end
     end
-    if best then return best, bestBase end
+    -- hanya pilih dari baris terdepan (paling dekat gerbang)
+    local best, bestDist = nil, math.huge
+    for _, e in ipairs(list) do
+        local dist = (e.base - from).Magnitude
+        if e.along <= first + BARIS and dist < bestDist then best, bestDist = e, dist end
+    end
+    if best then return best.tree, best.base end
     return nil, weak > 0 and ("Sisa " .. weak .. " pohon butuh strength lebih") or "Menunggu pohon tumbuh"
 end
 
@@ -174,20 +200,25 @@ local function farmLoop(token)
             if tree and active() then
                 status("Menebang: " .. tree.Name)
                 local base, start = info, os.clock()
-                while active() and char.Parent and standing(tree) and os.clock() - start < MACET do
+                while active() and char.Parent and standing(tree) and os.clock() - start < JEDA do
                     local front = base + Vector3.new(0, 3, 4)
                     char:PivotTo(CFrame.lookAt(front, Vector3.new(base.X, front.Y, base.Z)))
                     local tool = equipAxe(char, hum)
                     if tool then tool:Activate() else status("Kapak tidak ditemukan") end
-                    task.wait(0.25)
+                    task.wait(0.1)
                 end
-                if standing(tree) and active() then skip[tree] = os.clock() + 120 end
+                if standing(tree) then
+                    tries[tree] = (tries[tree] or 0) + 1
+                    if tries[tree] >= MAKS then skip[tree], tries[tree] = os.clock() + 60, 0 end
+                else
+                    tries[tree] = nil
+                end
             else
                 status(info or "Berhenti")
                 task.wait(2)
             end
         end
-        task.wait(0.2)
+        task.wait()
     end
 end
 
@@ -199,7 +230,7 @@ env.TF_GUI = gui
 
 local OFF, ON = Color3.fromRGB(55, 58, 70), Color3.fromRGB(40, 140, 70)
 local main = Instance.new("Frame", gui)
-main.Position, main.Size = UDim2.new(1, -230, 0, 60), UDim2.fromOffset(180, 232)
+main.Position, main.Size = UDim2.new(0.5, -90, 0, 40), UDim2.fromOffset(180, 232)
 main.BackgroundColor3 = Color3.fromRGB(20, 22, 30)
 main.Active, main.Draggable = true, true
 Instance.new("UICorner", main)
@@ -219,7 +250,7 @@ local function item(class, text, h)
     return o
 end
 
-item("TextLabel", "AUTO FARM v3", 24)
+item("TextLabel", "AUTO FARM v4", 24)
 local farmBtn = item("TextButton", "Farm Otomatis: OFF", 34)
 local axeBtn = item("TextButton", "Auto Kapak: ON", 30)
 axeBtn.BackgroundColor3 = ON
@@ -234,7 +265,8 @@ farmBtn.MouseButton1Click:Connect(function()
     farmBtn.Text = "Farm Otomatis: " .. (farming and "ON" or "OFF")
     farmBtn.BackgroundColor3 = farming and ON or OFF
     if farming then
-        skip = {}
+        skip, tries = {}, {}
+        cache.treeTime, cache.signTime = -99, -99
         env.TF_RUN = os.clock()
         task.spawn(farmLoop, env.TF_RUN)
     else
